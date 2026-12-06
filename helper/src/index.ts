@@ -4,6 +4,8 @@ import { HELPER_HOST, HELPER_ORIGIN, HELPER_PORT } from "@backrow/shared";
 import { HelperStore } from "./store.js";
 import { TorrentEngine } from "./torrents.js";
 import { createHelperServer } from "./http.js";
+import { Converter } from "./convert.js";
+import { findFfmpeg } from "./ffmpeg.js";
 import { Tray } from "./tray.js";
 import { openUrl, revealFolder, setStartWithWindows } from "./system.js";
 
@@ -37,10 +39,17 @@ async function main(): Promise<void> {
       `The watch party for "${name}" ended. Click to keep or delete it. Otherwise it's deleted in 7 days.`,
     );
   });
+  const ffmpeg = await findFfmpeg(dataDir, HELPER_VERSION).catch((e: Error) => {
+    log(`FFmpeg unavailable: ${e.message}`);
+    return null;
+  });
+  if (!ffmpeg) log("No FFmpeg: only MP4 and WebM files will play");
+  const converter = ffmpeg ? new Converter(ffmpeg) : null;
   const server = createHelperServer({
     version: HELPER_VERSION,
     store,
     engine,
+    converter,
     reveal: revealFolder,
     setStartWithWindows: (enabled) => setStartWithWindows(enabled, IS_PACKAGED),
   });
@@ -73,6 +82,7 @@ async function main(): Promise<void> {
     clearInterval(idleTimer);
     clearInterval(sweepTimer);
     tray?.close();
+    converter?.stopAll();
     server.close();
     // Ending the helper ends its parties; downloads then wait for a keep-or-delete answer.
     for (const entry of store.downloads) {

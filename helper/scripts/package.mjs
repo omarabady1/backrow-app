@@ -1,7 +1,7 @@
 // Packages the helper as one Windows .exe (a Node single executable application):
 // dist/BackRowHelper.exe. Run on Windows.
 import { execFileSync } from "node:child_process";
-import { copyFile, readFile, writeFile } from "node:fs/promises";
+import { copyFile, readFile, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const dist = (name) => fileURLToPath(new URL(`../dist/${name}`, import.meta.url));
@@ -9,12 +9,19 @@ const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
 
 run(process.execPath, [fileURLToPath(new URL("./build.mjs", import.meta.url)), "--packaged"]);
 
+// FFmpeg rides inside the .exe; the helper unpacks it on first run (see src/ffmpeg.ts).
+const ffmpeg = fileURLToPath(new URL("../vendor/ffmpeg.exe", import.meta.url));
+if (!(await stat(ffmpeg).catch(() => null))) {
+  throw new Error("helper/vendor/ffmpeg.exe is missing: run `npm run fetch-ffmpeg -w helper` first");
+}
+
 await writeFile(
   dist("sea-config.json"),
   JSON.stringify({
     main: dist("helper.cjs"),
     output: dist("sea-prep.blob"),
     disableExperimentalSEAWarning: true,
+    assets: { "ffmpeg.exe": ffmpeg },
   }),
 );
 run(process.execPath, ["--experimental-sea-config", dist("sea-config.json")]);

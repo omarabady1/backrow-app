@@ -7,9 +7,11 @@ import {
   type HelperHealth,
   type HelperSettings,
   type PairResponse,
+  streamUrl,
 } from "@backrow/shared";
 import type { HelperStore } from "./store.js";
 import type { TorrentEngine } from "./torrents.js";
+import type { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
 import { helperPage } from "./page.js";
 
@@ -19,6 +21,8 @@ export interface HelperServerOptions {
   version: string;
   store: HelperStore;
   engine: Pick<TorrentEngine, "add" | "status" | "stream" | "release" | "applySettings" | "isActive">;
+  /** Null when FFmpeg isn't available: then files play only as they are. */
+  converter: Pick<Converter, "probe" | "stream"> | null;
   /** Opens a download's folder in Explorer. */
   reveal(path: string): void;
   /** Applies "start with Windows". */
@@ -40,6 +44,10 @@ export function createHelperServer(options: HelperServerOptions): Server {
   const allowedOrigins = new Set([...(options.siteOrigins ?? SITE_ORIGINS), HELPER_ORIGIN]);
   const token = randomBytes(24).toString("base64url");
   const { store, engine } = options;
+
+  /** FFmpeg reads torrent files through the helper's own stream, like the browser does. */
+  const selfUrl = (infoHash: string, index: string) =>
+    streamUrl(infoHash, Number(index), token).replace(HELPER_ORIGIN, `http://127.0.0.1:${port}`);
 
   function authorized(req: IncomingMessage, url: URL): boolean {
     const given = req.headers.authorization?.replace(/^Bearer /, "") ?? url.searchParams.get("token") ?? "";
@@ -72,6 +80,20 @@ export function createHelperServer(options: HelperServerOptions): Server {
     let m = /^\/stream\/([0-9a-f]{40})\/(\d+)$/.exec(path);
     if (m && (method === "GET" || method === "HEAD")) {
       return engine.stream(req, res, m[1]!, Number(m[2]));
+    }
+    m = /^\/torrents\/([0-9a-f]{40})\/files\/(\d+)\/media$/.exec(path);
+    if (m && method === "GET") {
+      if (!options.converter) throw new HttpError(501, "This helper can't read video files");
+      return json(res, 200, await options.converter.probe(`${m[1]}/${m[2]}`, selfUrl(m[1]!, m[2]!)));
+    }
+    m = /^\/convert\/([0-9a-f]{40})\/(\d+)$/.exec(path);
+    if (m && (method === "GET" || method === "HEAD")) {
+      if (!options.converter) throw new HttpError(501, "This helper can't convert videos");
+      const start = Number(url.searchParams.get("start") ?? "0");
+      const video = url.searchParams.get("video");
+      if (!Number.isFinite(start) || start < 0) throw new HttpError(400, "Bad start time");
+      if (video !== "copy" && video !== "h264") throw new HttpError(400, "video must be copy or h264");
+      return options.converter.stream(req, res, `${m[1]}/${m[2]}`, selfUrl(m[1]!, m[2]!), start, video);
     }
     if (path === "/torrents" && method === "POST") {
       const body = await readJson(req);

@@ -12,6 +12,9 @@ export function helperPage(token: string, version: string): string {
 <main>
 <h1>BackRow Helper</h1>
 <p>Version ${escapeHtml(version)}. Keep this running while you watch.</p>
+<p><small>Includes <a href="https://ffmpeg.org">FFmpeg</a>, licensed under the
+<a href="https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html">LGPL 2.1</a>
+(build from <a href="https://github.com/BtbN/FFmpeg-Builds">BtbN/FFmpeg-Builds</a>).</small></p>
 
 <h2>Downloads</h2>
 <p id="empty" hidden>Nothing downloaded yet.</p>

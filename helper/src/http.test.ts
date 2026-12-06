@@ -30,7 +30,7 @@ beforeEach(async () => {
   };
   setStartWithWindows = vi.fn<(enabled: boolean) => void>();
   // Port 0 picks a free port; the Host check needs to know it, so listen first, then rebuild.
-  const probe = createHelperServer({ version: "1.0.0", store, engine, reveal: vi.fn(), setStartWithWindows });
+  const probe = createHelperServer({ version: "1.0.0", store, engine, converter: null, reveal: vi.fn(), setStartWithWindows });
   await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
   port = (probe.address() as AddressInfo).port;
   await new Promise((r) => probe.close(r));
@@ -38,6 +38,7 @@ beforeEach(async () => {
     version: "1.0.0",
     store,
     engine,
+    converter: null,
     reveal: vi.fn(),
     setStartWithWindows,
     port,

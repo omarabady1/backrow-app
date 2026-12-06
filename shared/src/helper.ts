@@ -81,3 +81,53 @@ export const PENDING_DELETE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 export function streamUrl(infoHash: string, fileIndex: number, token: string): string {
   return `${HELPER_ORIGIN}/stream/${infoHash}/${fileIndex}?token=${encodeURIComponent(token)}`;
 }
+
+/** GET /torrents/:infoHash/files/:index/media: what's inside a video file, read by FFmpeg. */
+export interface MediaInfo {
+  /** Null when the helper has no FFmpeg; then only files the browser plays as they are work. */
+  durationSec: number | null;
+  /** FFmpeg's codec names, such as h264, hevc, aac, eac3. */
+  video: { codec: string; profile: string | null } | null;
+  audio: { index: number; codec: string; language: string | null; isDefault: boolean }[];
+}
+
+/** How the browser plays a file: as it is, or through the helper's converter. */
+export type PlayMode = { kind: "direct" } | { kind: "convert"; video: ConvertVideo };
+
+/** copy keeps the video as it is (only the container changes); h264 re-encodes it. */
+export type ConvertVideo = "copy" | "h264";
+
+/** Audio codecs Chrome and Edge play inside MP4 and WebM. */
+export const BROWSER_AUDIO = ["aac", "mp3", "opus", "vorbis", "flac"];
+/** Video codecs Chrome and Edge always play. HEVC depends on the PC's graphics hardware. */
+export const BROWSER_VIDEO = ["h264", "vp8", "vp9", "av1"];
+const BROWSER_CONTAINERS = [".mp4", ".m4v", ".webm"];
+
+/**
+ * Picks how to play a file. Files in MP4 or WebM with codecs the browser knows play as they are;
+ * anything else (MKV, AVI, AC-3 or DTS sound) goes through FFmpeg, which only re-encodes the
+ * video when the browser can't decode it.
+ */
+export function choosePlayMode(fileName: string, media: MediaInfo, canPlayHevc: boolean): PlayMode {
+  const videoOk = (codec: string) => BROWSER_VIDEO.includes(codec) || (codec === "hevc" && canPlayHevc);
+  const ext = fileName.slice(fileName.lastIndexOf(".")).toLowerCase();
+  const audio = media.audio.find((a) => a.isDefault) ?? media.audio[0];
+  const direct =
+    BROWSER_CONTAINERS.includes(ext) &&
+    (!media.video || videoOk(media.video.codec)) &&
+    (!audio || BROWSER_AUDIO.includes(audio.codec));
+  if (direct || media.durationSec === null) return { kind: "direct" };
+  return { kind: "convert", video: !media.video || videoOk(media.video.codec) ? "copy" : "h264" };
+}
+
+/** The helper's converted stream, starting at startSec of the file. */
+export function convertUrl(
+  infoHash: string,
+  fileIndex: number,
+  token: string,
+  startSec: number,
+  video: ConvertVideo,
+): string {
+  const query = new URLSearchParams({ start: startSec.toFixed(3), video, token });
+  return `${HELPER_ORIGIN}/convert/${infoHash}/${fileIndex}?${query}`;
+}

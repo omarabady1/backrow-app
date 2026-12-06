@@ -1,0 +1,178 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { BROWSER_AUDIO, type ConvertVideo, type MediaInfo } from "@backrow/shared";
+import { HttpError } from "./errors.js";
+
+/** Reading a file's header can wait on the torrent, but not forever. */
+const PROBE_TIMEOUT_MS = 90_000;
+/** At most this many conversions at once; the oldest is stopped to make room. */
+const MAX_JOBS = 3;
+/** Hardware H.264 encoders to try, best first: NVIDIA, Intel, AMD, then Windows' own. */
+const H264_ENCODERS = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"];
+
+/**
+ * Plays files the browser can't (MKV, AC-3 or DTS sound, old codecs) by converting them
+ * with FFmpeg while they download. Usually only the container and the sound change and the
+ * video is copied as it is, which costs almost no CPU. Seeking restarts the conversion at
+ * the new spot, so nothing has to be converted ahead of time.
+ */
+export class Converter {
+  private readonly probes = new Map<string, Promise<MediaInfo>>();
+  private readonly jobs = new Set<ChildProcess>();
+  private encoder: Promise<string | null> | null = null;
+
+  constructor(private readonly ffmpeg: string) {}
+
+  /** What's inside the file at inputUrl. Cached per key, since the file doesn't change. */
+  probe(key: string, inputUrl: string): Promise<MediaInfo> {
+    let probe = this.probes.get(key);
+    if (!probe) {
+      probe = this.readInfo(inputUrl);
+      this.probes.set(key, probe);
+      probe.catch(() => this.probes.delete(key));
+    }
+    return probe;
+  }
+
+  /** Streams the file from startSec as fragmented MP4, which the browser plays as it arrives. */
+  async stream(
+    req: IncomingMessage,
+    res: ServerResponse,
+    key: string,
+    inputUrl: string,
+    startSec: number,
+    video: ConvertVideo,
+  ): Promise<void> {
+    const info = await this.probe(key, inputUrl);
+    const audio = info.audio.find((a) => a.isDefault) ?? info.audio[0];
+    const args = ["-hide_banner", "-loglevel", "error", "-nostdin"];
+    if (startSec > 0) args.push("-ss", startSec.toFixed(3));
+    args.push("-i", inputUrl, "-map", "0:v:0?");
+    if (audio) args.push("-map", `0:${audio.index}`);
+
+    if (video === "copy") {
+      args.push("-c:v", "copy");
+      // Chrome wants HEVC in MP4 tagged hvc1.
+      if (info.video?.codec === "hevc") args.push("-tag:v", "hvc1");
+    } else {
+      const encoder = await this.h264Encoder();
+      if (!encoder) throw new HttpError(501, "This PC can't convert this video for the browser");
+      // Hardware encoders want 8-bit 4:2:0; cap at 1080p to keep it fast.
+      args.push("-vf", "scale='min(1920,iw)':-2,format=yuv420p", "-c:v", encoder, "-b:v", "8M");
+    }
+    if (audio && BROWSER_AUDIO.includes(audio.codec)) args.push("-c:a", "copy");
+    else if (audio) args.push("-c:a", "aac", "-b:a", "192k", "-ac", "2");
+
+    args.push(
+      // Keep the file's own timestamps, so the player's clock matches the movie's.
+      "-copyts",
+      "-sn",
+      "-dn",
+      "-movflags",
+      "frag_keyframe+empty_moov+default_base_moof",
+      "-f",
+      "mp4",
+      "pipe:1",
+    );
+
+    const job = this.start(args);
+    res.writeHead(200, { "content-type": "video/mp4", "cache-control": "no-store" });
+    if (req.method === "HEAD") {
+      job.kill();
+      return void res.end();
+    }
+    res.on("close", () => job.kill());
+    job.stdout!.pipe(res);
+  }
+
+  /** Stops every conversion (the helper is quitting). */
+  stopAll(): void {
+    for (const job of this.jobs) job.kill();
+  }
+
+  private start(args: string[]): ChildProcess {
+    while (this.jobs.size >= MAX_JOBS) {
+      const oldest = this.jobs.values().next().value!;
+      oldest.kill();
+      this.jobs.delete(oldest);
+    }
+    const job = spawn(this.ffmpeg, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    this.jobs.add(job);
+    job.once("exit", () => this.jobs.delete(job));
+    job.once("error", () => this.jobs.delete(job));
+    return job;
+  }
+
+  private readInfo(inputUrl: string): Promise<MediaInfo> {
+    return new Promise((resolve, reject) => {
+      // With no output named, FFmpeg prints the file's details and exits.
+      const job = spawn(this.ffmpeg, ["-hide_banner", "-nostdin", "-i", inputUrl], {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      });
+      let text = "";
+      job.stderr!.setEncoding("utf8").on("data", (chunk: string) => (text += chunk));
+      const timer = setTimeout(() => job.kill(), PROBE_TIMEOUT_MS);
+      job.once("error", (error) => {
+        clearTimeout(timer);
+        reject(new HttpError(500, `Couldn't run FFmpeg: ${error.message}`));
+      });
+      job.once("close", () => {
+        clearTimeout(timer);
+        const info = parseMediaInfo(text);
+        if (info) resolve(info);
+        else reject(new HttpError(422, "Couldn't read that video file"));
+      });
+    });
+  }
+
+  /** The first H.264 encoder that works on this PC, or null. */
+  private h264Encoder(): Promise<string | null> {
+    this.encoder ??= (async () => {
+      for (const encoder of H264_ENCODERS) {
+        const ok = await new Promise<boolean>((resolve) => {
+          const job = spawn(
+            this.ffmpeg,
+            ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "nullsrc=s=640x360:d=0.2", "-c:v", encoder, "-f", "null", "-"],
+            { stdio: "ignore", windowsHide: true },
+          );
+          job.once("error", () => resolve(false));
+          job.once("exit", (code) => resolve(code === 0));
+        });
+        if (ok) return encoder;
+      }
+      return null;
+    })();
+    return this.encoder;
+  }
+}
+
+/** Reads FFmpeg's description of an input (what `ffmpeg -i file` prints). Null if it found no input. */
+export function parseMediaInfo(text: string): MediaInfo | null {
+  if (!/^Input #0/m.test(text)) return null;
+  const d = /Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)/.exec(text);
+  const info: MediaInfo = {
+    durationSec: d ? Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]) : null,
+    video: null,
+    audio: [],
+  };
+  // e.g. "Stream #0:1[0x2](eng): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)"
+  const stream = /^\s*Stream #0:(\d+)(?:\[[^\]]*\])?(?:\(([^)]*)\))?: (Video|Audio): (\w+)(?: \(([^)]*)\))?(.*)$/gm;
+  for (const m of text.matchAll(stream)) {
+    const [, index, language, type, codec, profile, rest] = m;
+    if (type === "Video") {
+      // Cover art inside audio and some MKV files shows up as a one-picture video stream.
+      if (info.video || rest!.includes("(attached pic)")) continue;
+      // The brackets hold a profile ("Main 10") or, without one, a tag ("hvc1 / 0x31637668").
+      info.video = { codec: codec!, profile: profile && !profile.includes(" / 0x") ? profile : null };
+    } else {
+      info.audio.push({
+        index: Number(index),
+        codec: codec!,
+        language: language && language !== "und" ? language : null,
+        isDefault: rest!.includes("(default)"),
+      });
+    }
+  }
+  return info;
+}

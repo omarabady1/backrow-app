@@ -17,6 +17,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "node scripts/build.mjs && node dist/helper.cjs",
-    "package": "node scripts/package.mjs"
+    "package": "node scripts/package.mjs",
+    "fetch-ffmpeg": "node scripts/fetch-ffmpeg.mjs"
   }
 }
