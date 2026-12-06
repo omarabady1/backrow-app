@@ -7,8 +7,9 @@ import {
   type TorrentInfo,
 } from "@watchparty/shared";
 
-/** Where friends download the helper. */
-export const HELPER_DOWNLOAD_URL = "https://github.com/omarabady1/WatchParty/releases/latest";
+/** Where friends download the helper: the latest release of a public downloads-only repo. */
+export const HELPER_DOWNLOAD_URL =
+  "https://github.com/omarabady1/watchparty-helper/releases/latest/download/WatchPartyHelper.exe";
 
 let token: string | null = null;
 
