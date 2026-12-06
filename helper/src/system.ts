@@ -11,7 +11,7 @@ export function revealFolder(path: string): void {
 }
 
 const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
-const RUN_VALUE = "WatchPartyHelper";
+const RUN_VALUE = "BackRowHelper";
 
 /** The command that starts this helper: the .exe itself, or node and the script in development. */
 function launchCommand(isPackaged: boolean): string {

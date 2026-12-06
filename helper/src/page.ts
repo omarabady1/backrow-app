@@ -6,11 +6,11 @@ export function helperPage(token: string, version: string): string {
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>WatchParty Helper</title>
+<title>BackRow Helper</title>
 </head>
 <body>
 <main>
-<h1>WatchParty Helper</h1>
+<h1>BackRow Helper</h1>
 <p>Version ${escapeHtml(version)}. Keep this running while you watch.</p>
 
 <h2>Downloads</h2>

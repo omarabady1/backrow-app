@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { TorrentInfo } from "@watchparty/shared";
+import type { TorrentInfo } from "@backrow/shared";
 import { HELPER_DOWNLOAD_URL, addMagnet, addTorrentFile } from "./helperClient";
 import type { HelperState } from "./useHelper";
 import type { RoomClient } from "./roomClient";
@@ -73,7 +73,7 @@ export function HostTools({
 export function HelperSteps({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="helper-steps">
-      <p>Torrents play through the WatchParty Helper, a small app that downloads your own copy while you watch.</p>
+      <p>Torrents play through the BackRow Helper, a small app that downloads your own copy while you watch.</p>
       <ol>
         <li>
           <a href={HELPER_DOWNLOAD_URL} target="_blank" rel="noreferrer">
@@ -179,7 +179,7 @@ function TorrentPicker({
     onDone();
   }
 
-  if (helper.status === "checking") return <p className="lede">Looking for the WatchParty Helper on this PC…</p>;
+  if (helper.status === "checking") return <p className="lede">Looking for the BackRow Helper on this PC…</p>;
   if (helper.status === "missing") return <HelperSteps onRetry={onRetry} />;
 
   if (info) {

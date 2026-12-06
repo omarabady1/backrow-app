@@ -1,5 +1,5 @@
 // Packages the helper as one Windows .exe (a Node single executable application):
-// dist/WatchPartyHelper.exe. Run on Windows.
+// dist/BackRowHelper.exe. Run on Windows.
 import { execFileSync } from "node:child_process";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ await writeFile(
 );
 run(process.execPath, ["--experimental-sea-config", dist("sea-config.json")]);
 
-const exe = dist("WatchPartyHelper.exe");
+const exe = dist("BackRowHelper.exe");
 await copyFile(process.execPath, exe);
 run(process.execPath, [
   fileURLToPath(new URL("../../node_modules/postject/dist/cli.js", import.meta.url)),

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import type { ClientMessage, ServerMessage } from "@watchparty/shared";
+import type { ClientMessage, ServerMessage } from "@backrow/shared";
 import { RECONNECT_GRACE_MS, RoomCore, type Connection, type RoomHooks } from "./room-core.js";
 
 const secrets = { inviteToken: "invite_token_1", hostKey: "host_key_12345" };

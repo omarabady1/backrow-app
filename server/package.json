@@ -1,10 +1,10 @@
 {
-  "name": "@watchparty/server",
+  "name": "@backrow/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@watchparty/shared": "*"
+    "@backrow/shared": "*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261203.1",

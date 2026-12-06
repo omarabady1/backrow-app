@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { HELPER_HOST, HELPER_ORIGIN, HELPER_PORT } from "@watchparty/shared";
+import { HELPER_HOST, HELPER_ORIGIN, HELPER_PORT } from "@backrow/shared";
 import { HelperStore } from "./store.js";
 import { TorrentEngine } from "./torrents.js";
 import { createHelperServer } from "./http.js";
@@ -13,7 +13,7 @@ declare const IS_PACKAGED: boolean;
 const IDLE_CHECK_MS = 30_000;
 const SWEEP_MS = 60 * 60_000;
 
-const dataDir = join(process.env.LOCALAPPDATA ?? process.cwd(), "WatchParty");
+const dataDir = join(process.env.LOCALAPPDATA ?? process.cwd(), "BackRow");
 
 function log(message: string): void {
   const line = `${new Date().toISOString()} ${message}\n`;
@@ -56,7 +56,7 @@ async function main(): Promise<void> {
   });
 
   server.listen(HELPER_PORT, HELPER_HOST, () => {
-    log(`WatchParty Helper ${HELPER_VERSION} on ${HELPER_ORIGIN} (data in ${dataDir})`);
+    log(`BackRow Helper ${HELPER_VERSION} on ${HELPER_ORIGIN} (data in ${dataDir})`);
     tray = new Tray({ onOpen: () => openUrl(`${HELPER_ORIGIN}/`), onQuit: () => void quit() });
   });
 

@@ -7,7 +7,7 @@ import {
   type HelperHealth,
   type HelperSettings,
   type PairResponse,
-} from "@watchparty/shared";
+} from "@backrow/shared";
 import type { HelperStore } from "./store.js";
 import type { TorrentEngine } from "./torrents.js";
 import { HttpError } from "./errors.js";
@@ -31,8 +31,8 @@ export interface HelperServerOptions {
 /**
  * The helper's HTTP API on 127.0.0.1. Three checks keep other websites out:
  * the Host header must be this machine (stops DNS rebinding), a request's Origin must be
- * WatchParty or the helper itself, and everything but /health and /pair needs the
- * pairing token, which only WatchParty's pages can read.
+ * BackRow or the helper itself, and everything but /health and /pair needs the
+ * pairing token, which only BackRow's pages can read.
  */
 export function createHelperServer(options: HelperServerOptions): Server {
   const port = options.port ?? HELPER_PORT;
@@ -53,7 +53,7 @@ export function createHelperServer(options: HelperServerOptions): Server {
     const method = req.method ?? "GET";
 
     if (path === "/health" && method === "GET") {
-      const health: HelperHealth = { app: "watchparty-helper", version: options.version };
+      const health: HelperHealth = { app: "backrow-helper", version: options.version };
       return json(res, 200, health);
     }
     if (path === "/" && method === "GET") {
@@ -62,7 +62,7 @@ export function createHelperServer(options: HelperServerOptions): Server {
     }
     if (path === "/pair" && method === "POST") {
       // Only a page from an allowed site sends an allowed Origin, so only it gets the token.
-      if (!req.headers.origin) throw new HttpError(403, "Pairing needs a WatchParty page");
+      if (!req.headers.origin) throw new HttpError(403, "Pairing needs a BackRow page");
       const body: PairResponse = { token };
       return json(res, 200, body);
     }

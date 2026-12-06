@@ -7,10 +7,10 @@ const SCRIPT = String.raw`
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $icon = New-Object System.Windows.Forms.NotifyIcon
 $icon.Icon = [System.Drawing.SystemIcons]::Application
-$icon.Text = "WatchParty Helper"
+$icon.Text = "BackRow Helper"
 function Send($line) { [Console]::Out.WriteLine($line); [Console]::Out.Flush() }
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-[void]$menu.Items.Add("Open WatchParty Helper", $null, { Send "open" })
+[void]$menu.Items.Add("Open BackRow Helper", $null, { Send "open" })
 [void]$menu.Items.Add("Quit", $null, { Send "quit" })
 $icon.ContextMenuStrip = $menu
 $icon.add_DoubleClick({ Send "open" })

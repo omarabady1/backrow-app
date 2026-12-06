@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
-/** The Back Row mark: the screen in red, a front row in grey, and the back row lit. */
+/** The BackRow mark: the screen in red, a front row in grey, and the back row lit. */
 export function Mark() {
   return (
-    <a className="mark" href="/" aria-label="Back Row, home">
+    <a className="mark" href="/" aria-label="BackRow, home">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <rect x="2" y="2" width="20" height="7" rx="2" fill="var(--accent)" />
         <rect x="3" y="12" width="5" height="4" rx="1.5" fill="#555" />
@@ -13,7 +13,7 @@ export function Mark() {
         <rect x="9.5" y="18" width="5" height="4" rx="1.5" fill="#fff" />
         <rect x="16" y="18" width="5" height="4" rx="1.5" fill="#fff" />
       </svg>
-      <span className="mark-name">Back Row</span>
+      <span className="mark-name">BackRow</span>
     </a>
   );
 }

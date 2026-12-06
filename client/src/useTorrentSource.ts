@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import type { PlaybackSource } from "@watchparty/shared";
+import type { PlaybackSource } from "@backrow/shared";
 import { addMagnet, fileStatus, release, torrentStreamUrl } from "./helperClient";
 import type { HelperState } from "./useHelper";
 import type { RoomClient } from "./roomClient";

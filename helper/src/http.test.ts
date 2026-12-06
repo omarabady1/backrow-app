@@ -8,7 +8,7 @@ import { request } from "node:http";
 import { createHelperServer, type HelperServerOptions } from "./http.js";
 import { HelperStore } from "./store.js";
 
-const SITE = "https://watchparty.example";
+const SITE = "https://backrow.example";
 const HASH = "b".repeat(40);
 
 let dir: string;
@@ -83,7 +83,7 @@ describe("who may use the helper", () => {
     const res = await call("/health", { headers: { origin: SITE } });
     expect(res.status).toBe(200);
     expect(res.headers["access-control-allow-origin"]).toBe(SITE);
-    expect(res.json()).toEqual({ app: "watchparty-helper", version: "1.0.0" });
+    expect(res.json()).toEqual({ app: "backrow-helper", version: "1.0.0" });
   });
 
   it("refuses other websites", async () => {

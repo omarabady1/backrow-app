@@ -12,7 +12,7 @@ import {
   type PlaybackState,
   type RoomSettings,
   type ServerMessage,
-} from "@watchparty/shared";
+} from "@backrow/shared";
 
 // All of a room's rules, with no Cloudflare APIs, so they can be tested in plain Node.
 // The Room Durable Object feeds it sockets and messages.

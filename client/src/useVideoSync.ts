@@ -4,7 +4,7 @@ import {
   driftCorrection,
   expectedPosition,
   type PlaybackState,
-} from "@watchparty/shared";
+} from "@backrow/shared";
 import type { RoomClient } from "./roomClient";
 
 const TICK_MS = 500;

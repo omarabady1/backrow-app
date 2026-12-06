@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { MAX_MESSAGE_BYTES } from "@watchparty/shared";
-import type { ChatMessage } from "@watchparty/shared";
+import { MAX_MESSAGE_BYTES } from "@backrow/shared";
+import type { ChatMessage } from "@backrow/shared";
 import {
   RoomCore,
   type Connection,

@@ -1,4 +1,4 @@
-// The WatchParty Helper's local HTTP API, used by the web app on the same PC.
+// The BackRow Helper's local HTTP API, used by the web app on the same PC.
 
 /** The helper listens only on this machine, at this port. */
 export const HELPER_HOST = "127.0.0.1";
@@ -7,7 +7,7 @@ export const HELPER_ORIGIN = `http://${HELPER_HOST}:${HELPER_PORT}`;
 
 /** Sites allowed to use the helper. Anything else is refused, so other websites can't drive it. */
 export const SITE_ORIGINS = [
-  "https://watchparty.omarabady44.workers.dev",
+  "https://backrow.omarabady44.workers.dev",
   // Local development.
   "http://localhost:5173",
   "http://localhost:8790",
@@ -15,7 +15,7 @@ export const SITE_ORIGINS = [
 ];
 
 export interface HelperHealth {
-  app: "watchparty-helper";
+  app: "backrow-helper";
   version: string;
 }
 

@@ -3,7 +3,7 @@ import { extname } from "node:path";
 import parseRange from "range-parser";
 import WebTorrent, { type Torrent, type TorrentFile } from "webtorrent";
 import parseTorrent, { toMagnetURI, type ParsedTorrent } from "parse-torrent";
-import type { FileStatus, TorrentInfo } from "@watchparty/shared";
+import type { FileStatus, TorrentInfo } from "@backrow/shared";
 import type { HelperStore } from "./store.js";
 import { HttpError } from "./errors.js";
 

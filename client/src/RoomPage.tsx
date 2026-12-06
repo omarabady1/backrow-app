@@ -9,7 +9,7 @@ import {
   type LastAction,
   type Member,
   type PlaybackSource,
-} from "@watchparty/shared";
+} from "@backrow/shared";
 import { inviteLink, roomIdentity, saveName, savedName } from "./identity";
 import { RoomClient, type RoomSnapshot } from "./roomClient";
 import { useVideoSync } from "./useVideoSync";
@@ -67,7 +67,7 @@ function TakeASeat({ code, onDone }: { code: string; onDone: (name: string) => v
       <div>
         <h1>Take a seat</h1>
         <p className="lede">
-          You're invited to a Back Row party in room <b className="num">{code}</b>. Tell your friends who just walked in.
+          You're invited to a BackRow party in room <b className="num">{code}</b>. Tell your friends who just walked in.
         </p>
       </div>
       <form onSubmit={submit}>

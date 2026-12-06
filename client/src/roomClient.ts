@@ -7,7 +7,7 @@ import {
   type Member,
   type PlaybackState,
   type RoomSettings,
-} from "@watchparty/shared";
+} from "@backrow/shared";
 
 export interface RoomSnapshot {
   connection: "connecting" | "open" | "reconnecting";

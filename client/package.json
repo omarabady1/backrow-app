@@ -1,5 +1,5 @@
 {
-  "name": "@watchparty/client",
+  "name": "@backrow/client",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,7 +8,7 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@watchparty/shared": "*",
+    "@backrow/shared": "*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

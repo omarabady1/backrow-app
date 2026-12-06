@@ -5,11 +5,11 @@ import {
   type HelperHealth,
   type PairResponse,
   type TorrentInfo,
-} from "@watchparty/shared";
+} from "@backrow/shared";
 
 /** Where friends download the helper: the latest release of a public downloads-only repo. */
 export const HELPER_DOWNLOAD_URL =
-  "https://github.com/omarabady1/watchparty-helper/releases/latest/download/WatchPartyHelper.exe";
+  "https://github.com/omarabady1/backrow/releases/latest/download/BackRowHelper.exe";
 
 let token: string | null = null;
 

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { isRoomCode, MAX_NAME_LENGTH, type CreateRoomResponse } from "@watchparty/shared";
+import { isRoomCode, MAX_NAME_LENGTH, type CreateRoomResponse } from "@backrow/shared";
 import { parseInviteLink, saveHostKey, saveName, savedName } from "./identity";
 import { Lobby } from "./ui";
 
@@ -31,7 +31,7 @@ export function HomePage() {
     event.preventDefault();
     const parsed = parseInviteLink(link.trim());
     if (!parsed || !isRoomCode(parsed.code) || !parsed.token) {
-      return setError("That doesn't look like a Back Row invite link.");
+      return setError("That doesn't look like a BackRow invite link.");
     }
     if (name.trim()) saveName(name.trim());
     location.assign(`/r/${parsed.code}#t=${parsed.token}`);
@@ -42,7 +42,7 @@ export function HomePage() {
       <div>
         <h1>Movie night, in sync</h1>
         <p className="lede">
-          Back Row plays one movie for you and a few friends at exactly the same moment. Anyone can pause or skip, and
+          BackRow plays one movie for you and a few friends at exactly the same moment. Anyone can pause or skip, and
           every chat message is stamped with the scene it was about.
         </p>
       </div>

@@ -5,7 +5,7 @@ import {
   PENDING_DELETE_AFTER_MS,
   type DownloadEntry,
   type HelperSettings,
-} from "@watchparty/shared";
+} from "@backrow/shared";
 
 interface SavedData {
   settings: HelperSettings;

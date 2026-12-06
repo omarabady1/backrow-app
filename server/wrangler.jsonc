@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
-  "name": "watchparty",
+  "name": "backrow",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   // 8787, wrangler's default, is taken on Omar's PC.

@@ -3,7 +3,7 @@ import {
   ROOM_CODE_LENGTH,
   isRoomCode,
   type CreateRoomResponse,
-} from "@watchparty/shared";
+} from "@backrow/shared";
 import type { Room } from "./room.js";
 
 export { Room } from "./room.js";

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { PENDING_DELETE_AFTER_MS } from "@watchparty/shared";
+import { PENDING_DELETE_AFTER_MS } from "@backrow/shared";
 import { HelperStore } from "./store.js";
 
 const HASH = "a".repeat(40);
