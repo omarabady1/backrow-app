@@ -23,7 +23,8 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 
-const dataDir = join(app.getPath("appData"), "BackRow");
+/** Development: BACKROW_DATA_DIR runs a second, separate copy (its own downloads and settings). */
+const dataDir = process.env.BACKROW_DATA_DIR ?? join(app.getPath("appData"), "BackRow");
 app.setPath("userData", dataDir);
 
 function log(message: string): void {

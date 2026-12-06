@@ -86,6 +86,20 @@ export class Player {
     return this.video ? bufferedAhead(this.video) : 0;
   }
 
+  /**
+   * Whether this copy can start playing without stalling soon. A converted file loads ahead
+   * while paused, so it waits for wantedSec buffered. A file played as it is loads at the
+   * browser's pace: while paused, the browser stops after a short stretch (about 20 s) and
+   * resumes once playing, so it is ready when the browser expects to play through.
+   */
+  readyToStart(wantedSec: number): boolean {
+    const video = this.video;
+    if (!video || !this.media) return false;
+    if (this.loadedToEnd()) return true;
+    if (this.feed) return this.bufferedAhead() >= wantedSec;
+    return video.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA;
+  }
+
   /** Whether everything from the playhead to the end is loaded. */
   loadedToEnd(): boolean {
     const d = this.duration;

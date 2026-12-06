@@ -9,7 +9,7 @@ import type { RoomClient } from "./roomClient";
 import type { Player, PlayerMedia } from "./player";
 
 const TICK_MS = 500;
-/** Before playing, each player waits for this much video buffered ahead (or the whole file). */
+/** Before playing, a converted file waits for this much video buffered ahead (or the whole file). */
 export const READY_BUFFER_SEC = 30;
 /** Report buffering only after a stall lasts this long, so short hiccups don't pause the room. */
 const STALL_REPORT_MS = 2_000;
@@ -18,7 +18,7 @@ const RESEND_TICKS = 10;
 /**
  * Makes the <video> follow the room: applies each new playback state, corrects drift
  * every tick, and tells the room when this player isn't ready: stalled while playing, or with
- * under READY_BUFFER_SEC buffered while paused, so the room starts only when everyone can play.
+ * too little loaded while paused (see Player.readyToStart), so the room starts only when everyone can play.
  * media is what this person's copy plays from (null while it isn't available yet).
  * Returns whether the browser blocked playback until the person clicks something.
  */
@@ -55,14 +55,12 @@ export function useVideoSync(
       const state = playbackRef.current;
       if (!video || !state?.source) return;
       player.keepLoading();
-      const ahead = player.bufferedAhead();
-      const toEnd = player.loadedToEnd();
       const stalled =
         state.status === "playing"
           ? // HAVE_FUTURE_DATA: enough to keep playing from here.
-            video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !toEnd
-          : // Stopped, paused or waiting for others: ready once enough is buffered to start.
-            ahead < READY_BUFFER_SEC && !toEnd;
+            video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !player.loadedToEnd()
+          : // Stopped, paused or waiting for others: ready once this copy can start.
+            !player.readyToStart(READY_BUFFER_SEC);
       ticks++;
       if (stalled) {
         stalledSince ??= performance.now();
