@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { isRoomCode, MAX_NAME_LENGTH, type CreateRoomResponse } from "@watchparty/shared";
 import { parseInviteLink, saveHostKey, saveName, savedName } from "./identity";
+import { Lobby } from "./ui";
 
 export function HomePage() {
   const [name, setName] = useState(savedName);
@@ -10,7 +11,7 @@ export function HomePage() {
 
   async function createRoom(event: FormEvent) {
     event.preventDefault();
-    if (!name.trim()) return setError("Pick a display name first.");
+    if (!name.trim()) return setError("Pick a name first, so your friends know who's hosting.");
     saveName(name.trim());
     setCreating(true);
     setError(null);
@@ -21,7 +22,7 @@ export function HomePage() {
       saveHostKey(room.code, room.hostKey);
       location.assign(`/r/${room.code}#t=${room.inviteToken}`);
     } catch (e) {
-      setError(`Couldn't create a room: ${e instanceof Error ? e.message : String(e)}`);
+      setError(`Couldn't start a party: ${e instanceof Error ? e.message : String(e)}`);
       setCreating(false);
     }
   }
@@ -30,35 +31,66 @@ export function HomePage() {
     event.preventDefault();
     const parsed = parseInviteLink(link.trim());
     if (!parsed || !isRoomCode(parsed.code) || !parsed.token) {
-      return setError("That doesn't look like a WatchParty invite link.");
+      return setError("That doesn't look like a Back Row invite link.");
     }
     if (name.trim()) saveName(name.trim());
     location.assign(`/r/${parsed.code}#t=${parsed.token}`);
   }
 
   return (
-    <main>
-      <h1>WatchParty</h1>
+    <Lobby>
+      <div>
+        <h1>Movie night, in sync</h1>
+        <p className="lede">
+          Back Row plays one movie for you and a few friends at exactly the same moment. Anyone can pause or skip, and
+          every chat message is stamped with the scene it was about.
+        </p>
+      </div>
+
       <form onSubmit={createRoom}>
-        <label>
-          Display name{" "}
+        <div className="field">
+          <label htmlFor="name">Your name</label>
           <input
+            id="name"
+            className="input"
             value={name}
             maxLength={MAX_NAME_LENGTH}
+            autoComplete="nickname"
+            placeholder="What friends call you"
             onChange={(e) => setName(e.target.value)}
           />
-        </label>{" "}
-        <button type="submit" disabled={creating}>
-          Create room
-        </button>
+        </div>
+        <div className="actions">
+          <button type="submit" className="btn btn-pri btn-lg" disabled={creating}>
+            {creating ? "Opening the doors…" : "Start a party"}
+          </button>
+        </div>
       </form>
+
+      <p className="or">or join one</p>
+
       <form onSubmit={joinRoom}>
-        <label>
-          Invite link <input value={link} onChange={(e) => setLink(e.target.value)} />
-        </label>{" "}
-        <button type="submit">Join</button>
+        <div className="field">
+          <label htmlFor="invite">Invite link</label>
+          <div className="joined">
+            <input
+              id="invite"
+              className="input"
+              value={link}
+              placeholder="Paste the link a friend sent you"
+              onChange={(e) => setLink(e.target.value)}
+            />
+            <button type="submit" className="btn btn-out">
+              Join
+            </button>
+          </div>
+        </div>
       </form>
-      {error && <p role="alert">{error}</p>}
-    </main>
+      {error && (
+        <p className="alert" role="alert">
+          {error}
+        </p>
+      )}
+    </Lobby>
   );
 }

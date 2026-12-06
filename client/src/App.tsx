@@ -1,7 +1,7 @@
 import { HomePage } from "./HomePage";
 import { RoomPage } from "./RoomPage";
 
-// Bare on purpose: the visual design comes later with the UI skill.
+// Routes: /r/CODE is a room, anything else is the home page.
 export function App() {
   const room = /^\/r\/([A-Z0-9]{6})$/.exec(location.pathname);
   if (room?.[1]) {
