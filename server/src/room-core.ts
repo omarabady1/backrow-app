@@ -1,5 +1,6 @@
 import {
   MAX_MEMBERS,
+  MAX_SHARED_SUBTITLES,
   PROTOCOL_VERSION,
   expectedPosition,
   parseClientMessage,
@@ -8,10 +9,12 @@ import {
   type ClientMessage,
   type CloseReason,
   type ControlAction,
+  type HostSubtitlePick,
   type Member,
   type PlaybackState,
   type RoomSettings,
   type ServerMessage,
+  type SharedSubtitle,
 } from "@backrow/shared";
 
 // All of a room's rules, with no Cloudflare APIs, so they can be tested in plain Node.
@@ -73,6 +76,11 @@ export class RoomCore {
   private settings: RoomSettings = { waitForBuffering: true };
   private chat: ChatMessage[] = [];
   private nextChatId = 1;
+  /** Subtitle files members downloaded for the playing movie, so others needn't download them. */
+  private subtitles: { info: SharedSubtitle; text: string }[] = [];
+  /** The host's subtitles, which everyone else's app turns on. */
+  private subtitlePick: HostSubtitlePick | null = null;
+  private picks = 0;
   private ended = false;
 
   constructor(
@@ -188,6 +196,8 @@ export class RoomCore {
       members: this.memberList(),
       chat: this.chat,
       settings: this.settings,
+      subtitles: this.subtitleList(),
+      subtitlePick: this.subtitlePick,
     });
     this.broadcastMembers();
   }
@@ -214,6 +224,15 @@ export class RoomCore {
           });
         }
         for (const entry of this.members.values()) entry.member.stats = null;
+        // Subtitles belong to a movie: a new one starts with none.
+        if (this.subtitles.length > 0) {
+          this.subtitles = [];
+          this.broadcast({ type: "subtitles", subtitles: [] });
+        }
+        if (this.subtitlePick) {
+          this.subtitlePick = null;
+          this.broadcast({ type: "subtitlePick", subtitlePick: null });
+        }
         this.setPlayback(
           { status: "idle", positionSec: 0, source: message.source },
           { kind: "source", member },
@@ -235,7 +254,27 @@ export class RoomCore {
       case "endRoom":
         if (!this.requireHost(member)) return;
         return this.end();
+      case "shareSubtitle": {
+        if (!this.playback.source || this.subtitles.some((s) => s.info.id === message.id)) return;
+        const { id, language, release, text } = message;
+        this.subtitles.push({ info: { id, language, release, sharedBy: member.name }, text });
+        if (this.subtitles.length > MAX_SHARED_SUBTITLES) this.subtitles.shift();
+        return this.broadcast({ type: "subtitles", subtitles: this.subtitleList() });
+      }
+      case "getSubtitle": {
+        const shared = this.subtitles.find((s) => s.info.id === message.id);
+        // null: gone with the last movie or a restart; the app downloads it instead.
+        return this.sendTo(member.id, { type: "subtitle", id: message.id, text: shared?.text ?? null });
+      }
+      case "pickSubtitle":
+        if (!this.requireHost(member) || !this.playback.source) return;
+        this.subtitlePick = { pick: message.pick, n: ++this.picks };
+        return this.broadcast({ type: "subtitlePick", subtitlePick: this.subtitlePick });
     }
+  }
+
+  private subtitleList(): SharedSubtitle[] {
+    return this.subtitles.map((s) => s.info);
   }
 
   private control(member: Member, action: ControlAction): void {

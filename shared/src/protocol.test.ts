@@ -1,7 +1,61 @@
 import { describe, expect, it } from "vitest";
-import { isRoomCode, parseClientMessage } from "./protocol.js";
+import { MAX_SUBTITLE_CHARS, isRoomCode, parseClientMessage } from "./protocol.js";
 
 const ok = (value: unknown) => parseClientMessage(JSON.stringify(value));
+
+describe("parseClientMessage: shared subtitles", () => {
+  const share = {
+    type: "shareSubtitle",
+    id: "8628615",
+    language: "ar",
+    release: " Dune.2024 ",
+    text: "1\n00:00:01,000 --> 00:00:02,000\nHi",
+  };
+
+  it("accepts a subtitle file well past the ordinary message size", () => {
+    const big = { ...share, text: "x".repeat(200_000) };
+    expect(ok(big)).toEqual({ ...big, release: "Dune.2024" });
+    expect(ok({ type: "getSubtitle", id: "8628615" })).toEqual({ type: "getSubtitle", id: "8628615" });
+  });
+
+  it.each([
+    { ...share, id: "abc" },
+    { ...share, language: "fr" },
+    { ...share, text: "" },
+    { ...share, text: "x".repeat(MAX_SUBTITLE_CHARS + 1) },
+    { type: "getSubtitle", id: "../x" },
+  ])("rejects bad shares (%#)", (message) => {
+    expect(ok(message)).toBeNull();
+  });
+
+  it("accepts files added from a PC and the host's picks", () => {
+    expect(ok({ ...share, id: "u0123456789ab" })).not.toBeNull();
+    expect(ok({ type: "pickSubtitle", pick: { kind: "off" } })).toEqual({ type: "pickSubtitle", pick: { kind: "off" } });
+    expect(ok({ type: "pickSubtitle", pick: { kind: "file", stream: 2, extra: 1 } })).toEqual({
+      type: "pickSubtitle",
+      pick: { kind: "file", stream: 2 },
+    });
+    expect(ok({ type: "pickSubtitle", pick: { kind: "shared", id: "8628615" } })).toEqual({
+      type: "pickSubtitle",
+      pick: { kind: "shared", id: "8628615" },
+    });
+  });
+
+  it.each([
+    { ...share, id: "u123" },
+    { type: "pickSubtitle" },
+    { type: "pickSubtitle", pick: { kind: "file", stream: -1 } },
+    { type: "pickSubtitle", pick: { kind: "file", stream: 1.5 } },
+    { type: "pickSubtitle", pick: { kind: "shared", id: "x" } },
+    { type: "pickSubtitle", pick: { kind: "online", id: "1" } },
+  ])("rejects bad ids and picks (%#)", (message) => {
+    expect(ok(message)).toBeNull();
+  });
+
+  it("keeps other messages to the ordinary size", () => {
+    expect(ok({ type: "chat", text: "hi", padding: "x".repeat(20_000) })).toBeNull();
+  });
+});
 
 describe("parseClientMessage", () => {
   it("accepts valid messages", () => {

@@ -16,6 +16,7 @@ const api: BackRowApi = {
   embeddedSubtitle: (infoHash, fileIndex, stream) => ipcRenderer.invoke("embeddedSubtitle", infoHash, fileIndex, stream),
   searchSubtitles: (fileName, file) => ipcRenderer.invoke("searchSubtitles", fileName, file),
   downloadSubtitle: (id) => ipcRenderer.invoke("downloadSubtitle", id),
+  addSubtitleFile: (bytes, fileName) => ipcRenderer.invoke("addSubtitleFile", bytes, fileName),
   onOpenPath: (listener) => {
     const handler = (_event: unknown, path: unknown) => {
       if (typeof path === "string") listener(path);

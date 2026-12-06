@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { MAX_MESSAGE_BYTES } from "@backrow/shared";
+import { MAX_SUBTITLE_MESSAGE_BYTES } from "@backrow/shared";
 import type { ChatMessage } from "@backrow/shared";
 import {
   RoomCore,
@@ -16,7 +16,8 @@ const chatKey = (id: number) => `chat:${String(id).padStart(10, "0")}`;
 /**
  * One Durable Object per room code. Secrets, playback state, settings and chat are kept in
  * storage, so a restart (a deploy, or Cloudflare moving the object) doesn't reset the room.
- * Members are only in memory; their clients rejoin by themselves.
+ * Members and shared subtitle files are only in memory: clients rejoin by themselves, and a
+ * subtitle lost to a restart is shared again the next time someone downloads it.
  */
 export class Room extends DurableObject {
   private core: RoomCore | null = null;
@@ -50,7 +51,8 @@ export class Room extends DurableObject {
     };
     core.connect(connection);
     socket.addEventListener("message", (event) => {
-      if (typeof event.data !== "string" || event.data.length > MAX_MESSAGE_BYTES) {
+      // parseClientMessage holds every message but a shared subtitle file to the ordinary size.
+      if (typeof event.data !== "string" || event.data.length > MAX_SUBTITLE_MESSAGE_BYTES) {
         connection.send({ type: "error", message: "Invalid message" });
         return;
       }

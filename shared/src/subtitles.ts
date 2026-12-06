@@ -1,5 +1,7 @@
 // Subtitle text (SRT or WebVTT) as timed cues, for the player's own subtitle layer.
 
+import type { SubtitleLanguage } from "./desktop.js";
+
 export interface Cue {
   startSec: number;
   endSec: number;
@@ -99,6 +101,21 @@ function decodeEntities(text: string): string {
  * A movie's title and year from a release file name, for searching:
  * "Dune.Part.Two.2024.2160p.WEB-DL.mkv" → { title: "Dune Part Two", year: 2024 }.
  */
+/** Arabic or English, by which script most of the text is in (a file added from a PC doesn't say). */
+export function guessLanguage(cues: readonly Cue[]): SubtitleLanguage {
+  let arabic = 0;
+  let latin = 0;
+  for (const cue of cues) {
+    for (const line of cue.lines) {
+      for (const run of line) {
+        arabic += run.text.match(/[؀-ۿ]/g)?.length ?? 0;
+        latin += run.text.match(/[A-Za-z]/g)?.length ?? 0;
+      }
+    }
+  }
+  return arabic > latin ? "ar" : "en";
+}
+
 export function titleFromFileName(fileName: string): { title: string; year: number | null } {
   const base = (fileName.split(/[\\/]/).pop() ?? fileName).replace(/\.[a-z0-9]{2,4}$/i, "");
   const words = base.replace(/[._]+/g, " ").replace(/[[\](){}]/g, " ").trim();

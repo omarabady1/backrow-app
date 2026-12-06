@@ -23,10 +23,16 @@ import { isSound, isSubtitleSize, useMovieSubtitles, useStored, type Sound, type
 import {
   SubtitleLayer,
   SubtitleMenu,
+  checkSubtitleFile,
+  choiceFor,
+  choiceKey,
   choiceLabel,
   formatOffset,
+  message as errorMessage,
+  pickFor,
   useSubtitleSearch,
   useSubtitleTrack,
+  type SubtitleRoom,
   type SubtitleTarget,
 } from "./subtitles";
 
@@ -162,7 +168,15 @@ function Room({
     };
   }, [source, torrent]);
   const [subs, updateSubs] = useMovieSubtitles(target?.key ?? null);
-  const track = useSubtitleTrack(target, subs.choice);
+  const subtitleRoom = useMemo<SubtitleRoom>(
+    () => ({
+      shared: room.subtitles,
+      fetch: (id) => client.fetchSubtitle(id),
+      share: (subtitle, text) => client.send({ type: "shareSubtitle", ...subtitle, text }),
+    }),
+    [room.subtitles, client],
+  );
+  const track = useSubtitleTrack(target, subs.choice, subtitleRoom);
   const [menuOpen, setMenuOpen] = useState(false);
   const search = useSubtitleSearch(target, menuOpen);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -194,8 +208,37 @@ function Room({
     if (document.fullscreenElement) void document.exitFullscreen();
     else void playerRef.current?.requestFullscreen();
   };
-  const choose = (choice: SubtitleChoice) =>
+  const applyChoice = (choice: SubtitleChoice) =>
     updateSubs((prev) => ({ choice, last: choice.kind === "off" ? (prev.choice.kind === "off" ? prev.last : prev.choice) : choice }));
+  // What the host picks, everyone gets (each friend can still change their own afterwards).
+  const choose = (choice: SubtitleChoice) => {
+    applyChoice(choice);
+    if (room.isHost && source) client.send({ type: "pickSubtitle", pick: pickFor(choice) });
+  };
+  const addSubtitleFile = async (file: File) => {
+    checkSubtitleFile(file);
+    if (!backrow || !target) throw new Error("Subtitle files can be added in the BackRow app");
+    const added = await backrow.addSubtitleFile(new Uint8Array(await file.arrayBuffer()), file.name);
+    const choice: SubtitleChoice = { kind: "online", ...added };
+    choose(choice);
+    flash(`Subtitles: ${choiceLabel(choice, target.embedded)}`);
+  };
+
+  // Friends follow the host's picks; a downloaded file waits until the host's copy reaches the room.
+  const followed = useRef<number | null>(null);
+  useEffect(() => {
+    const hostPick = room.subtitlePick;
+    if (room.isHost || !hostPick || !target || followed.current === hostPick.n) return;
+    const choice = choiceFor(hostPick.pick, room.subtitles);
+    if (!choice) return;
+    followed.current = hostPick.n;
+    if (choiceKey(choice) === choiceKey(subs.choice)) return;
+    applyChoice(choice);
+    const host = room.members.find((m) => m.isHost)?.name ?? "The host";
+    // Once per pick (the ref guards it), in answer to a message from the room.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    flash(choice.kind === "off" ? `${host} turned subtitles off` : `${host} turned on ${choiceLabel(choice, target.embedded)}`);
+  });
   const shiftSubtitles = (offsetSec: number) => {
     const rounded = Math.round(offsetSec * 10) / 10;
     updateSubs(() => ({ offsetSec: rounded }));
@@ -319,7 +362,20 @@ function Room({
       </header>
 
       <main className="stage">
-        <section className="player" ref={playerRef} aria-label="Player">
+        <section
+          className="player"
+          ref={playerRef}
+          aria-label="Player"
+          onDragOver={(e) => {
+            if (backrow && target && e.dataTransfer.types.includes("Files")) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            const file = e.dataTransfer.files[0];
+            if (!file || !backrow || !target) return;
+            e.preventDefault();
+            addSubtitleFile(file).catch((error: unknown) => flash(errorMessage(error)));
+          }}
+        >
           <div className="screen">
             <video ref={videoRef} playsInline preload="auto" />
             <SubtitleLayer player={player} track={track} offsetSec={subs.offsetSec} size={subtitleSize} />
@@ -340,10 +396,12 @@ function Room({
               subs={subs}
               track={track}
               search={search}
+              shared={room.subtitles}
               size={subtitleSize}
               onChoose={choose}
               onOffset={shiftSubtitles}
               onSize={setSubtitleSize}
+              onAddFile={backrow && target ? addSubtitleFile : null}
               onClose={closeMenu}
             />
           )}

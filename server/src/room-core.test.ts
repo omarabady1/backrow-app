@@ -324,6 +324,68 @@ describe("host powers", () => {
   });
 });
 
+describe("shared subtitles", () => {
+  const share = (id: string): ClientMessage => ({
+    type: "shareSubtitle",
+    id,
+    language: "ar",
+    release: "Film.2024",
+    text: `text ${id}`,
+  });
+  const setUrl = (connection: FakeConnection, url: string) =>
+    send(connection, { type: "setSource", source: { kind: "url", url }, rightsConfirmed: false });
+
+  it("lists a downloaded subtitle for everyone and hands its text to whoever asks", () => {
+    const host = join("member_host", "Omar", true);
+    const friend = join("member_sara", "Sara");
+    setUrl(host, URL_A);
+    send(host, share("101"));
+    expect(friend.last("subtitles")?.subtitles).toEqual([
+      { id: "101", language: "ar", release: "Film.2024", sharedBy: "Omar" },
+    ]);
+    send(friend, { type: "getSubtitle", id: "101" });
+    expect(friend.last("subtitle")).toEqual({ type: "subtitle", id: "101", text: "text 101" });
+    expect(host.last("subtitle")).toBeUndefined();
+  });
+
+  it("gives late joiners the list, keeps one copy of each, and caps the list", () => {
+    const host = join("member_host", "Omar", true);
+    setUrl(host, URL_A);
+    for (let i = 0; i < 14; i++) send(host, share(String(i)));
+    send(host, share("13"));
+    const late = join("member_late", "Late");
+    const ids = late.last("joined")!.subtitles.map((s) => s.id);
+    expect(ids).toEqual(["2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"]);
+  });
+
+  it("sends the host's pick to everyone, now and on joining, and clears it with a new movie", () => {
+    const host = join("member_host", "Omar", true);
+    const friend = join("member_sara", "Sara");
+    setUrl(host, URL_A);
+    send(friend, { type: "pickSubtitle", pick: { kind: "off" } });
+    expect(friend.last("error")?.message).toMatch(/host/);
+    send(host, { type: "pickSubtitle", pick: { kind: "file", stream: 2 } });
+    send(host, { type: "pickSubtitle", pick: { kind: "file", stream: 2 } });
+    expect(friend.last("subtitlePick")?.subtitlePick).toEqual({ pick: { kind: "file", stream: 2 }, n: 2 });
+    const late = join("member_late", "Late");
+    expect(late.last("joined")?.subtitlePick).toEqual({ pick: { kind: "file", stream: 2 }, n: 2 });
+    setUrl(host, "https://example.com/b.mp4");
+    expect(friend.last("subtitlePick")?.subtitlePick).toBeNull();
+  });
+
+  it("starts each new movie with none, and ignores shares with no movie", () => {
+    const host = join("member_host", "Omar", true);
+    send(host, share("1"));
+    expect(host.last("subtitles")).toBeUndefined();
+    setUrl(host, URL_A);
+    send(host, share("1"));
+    setUrl(host, "https://example.com/b.mp4");
+    expect(host.last("subtitles")?.subtitles).toEqual([]);
+    send(host, { type: "getSubtitle", id: "1" });
+    expect(host.last("subtitle")).toEqual({ type: "subtitle", id: "1", text: null });
+  });
+});
+
 describe("restarts", () => {
   it("reads rooms saved before sources had a kind", () => {
     const old = {

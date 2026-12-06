@@ -1,8 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
+  MAX_RELEASE_LENGTH,
+  guessLanguage,
+  parseSubtitles,
   titleFromFileName,
+  type AddedSubtitle,
   type SubtitleLanguage,
   type SubtitleResult,
   type SubtitleStream,
@@ -99,10 +104,14 @@ const FINGERPRINT_TIMEOUT_MS = 15_000;
 /** Reads part of a torrent file. */
 export type ReadBytes = (infoHash: string, index: number, start: number, length: number) => Promise<{ bytes: Buffer; fileLength: number }>;
 
+/** A subtitle file is well under this; anything bigger is something else. */
+const MAX_ADDED_FILE_BYTES = 2 * 1024 * 1024;
+
 /**
  * Searches OpenSubtitles for Arabic and English subtitles and downloads the one a person picks.
  * Searching is free; each download counts against the person's daily allowance (5 a day per
  * address without an account). Downloads are kept on this PC, so picking one again costs nothing.
+ * Files a person adds from their PC are kept the same way.
  */
 export class OpenSubtitles {
   constructor(
@@ -140,10 +149,11 @@ export class OpenSubtitles {
   }
 
   async download(id: string): Promise<string> {
-    if (!/^\d{1,12}$/.test(id)) throw new HttpError(400, "Bad subtitle id");
+    if (!/^(\d{1,12}|u[0-9a-f]{12})$/.test(id)) throw new HttpError(400, "Bad subtitle id");
     const cached = join(this.cacheDir, `${id}.srt`);
     const kept = await readFile(cached, "utf8").catch(() => null);
     if (kept !== null) return kept;
+    if (id.startsWith("u")) throw new HttpError(404, "That subtitle file isn't on this PC anymore. Add it again.");
 
     const res = await this.request("/download", { method: "POST", body: JSON.stringify({ file_id: Number(id) }) });
     const body = (await res.json().catch(() => ({}))) as { link?: string; message?: string; reset_time?: string };
@@ -159,6 +169,18 @@ export class OpenSubtitles {
     await mkdir(this.cacheDir, { recursive: true });
     await writeFile(cached, text);
     return text;
+  }
+
+  async add(bytes: Uint8Array, fileName: string): Promise<AddedSubtitle> {
+    if (bytes.length > MAX_ADDED_FILE_BYTES) throw new HttpError(413, "That file is too big to be subtitles");
+    const text = decodeText(bytes);
+    const cues = parseSubtitles(text);
+    if (cues.length === 0) throw new HttpError(400, "BackRow can't read subtitles in that file. Use an .srt or .vtt file.");
+    const id = `u${createHash("sha256").update(text).digest("hex").slice(0, 12)}`;
+    await mkdir(this.cacheDir, { recursive: true });
+    await writeFile(join(this.cacheDir, `${id}.srt`), text);
+    const release = basename(fileName).replace(/\.(srt|vtt)$/i, "").trim().slice(0, MAX_RELEASE_LENGTH);
+    return { id, language: guessLanguage(cues), release: release || "Subtitle file" };
   }
 
   private async get(path: string): Promise<unknown> {

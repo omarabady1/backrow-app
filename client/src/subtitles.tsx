@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  MAX_RELEASE_LENGTH,
+  MAX_SUBTITLE_CHARS,
   activeCues,
   lineDirection,
   parseSubtitles,
   titleFromFileName,
   type Cue,
+  type SharedSubtitle,
+  type SubtitlePick,
   type SubtitleLanguage,
   type SubtitleResult,
   type SubtitleStream,
@@ -36,23 +40,63 @@ export type TrackState =
   | { status: "ready"; cues: Cue[]; growing: boolean }
   | { status: "error"; error: string };
 
-function choiceKey(choice: SubtitleChoice): string {
+export function choiceKey(choice: SubtitleChoice): string {
   return choice.kind === "off" ? "off" : choice.kind === "file" ? `file:${choice.stream}` : `online:${choice.id}`;
 }
 
-function message(error: unknown): string {
+/** The host's choice, as the room passes it on. */
+export function pickFor(choice: SubtitleChoice): SubtitlePick {
+  return choice.kind === "online" ? { kind: "shared", id: choice.id } : choice;
+}
+
+/** The host's pick as this app's choice; null while the picked file isn't shared in the room yet. */
+export function choiceFor(pick: SubtitlePick, shared: SharedSubtitle[]): SubtitleChoice | null {
+  if (pick.kind !== "shared") return pick;
+  const s = shared.find((x) => x.id === pick.id);
+  return s ? { kind: "online", id: s.id, language: s.language, release: s.release } : null;
+}
+
+/** Subtitle files a person may add: what the player can read, at a size subtitles come in. */
+const ADDABLE = /\.(srt|vtt)$/i;
+const MAX_ADDED_FILE_BYTES = 2 * 1024 * 1024;
+
+/** Checks a file someone added before the app reads it. */
+export function checkSubtitleFile(file: File): void {
+  if (!ADDABLE.test(file.name)) throw new Error("Pick an .srt or .vtt subtitle file");
+  if (file.size > MAX_ADDED_FILE_BYTES) throw new Error("That file is too big to be subtitles");
+}
+
+/** The subtitle files shared in the room, so a file is downloaded once for everyone. */
+export interface SubtitleRoom {
+  shared: SharedSubtitle[];
+  fetch(id: string): Promise<string | null>;
+  share(subtitle: Omit<SharedSubtitle, "sharedBy">, text: string): void;
+}
+
+export function message(error: unknown): string {
   return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(error);
 }
 
-/** The cues of the chosen subtitles. */
-export function useSubtitleTrack(target: SubtitleTarget | null, choice: SubtitleChoice): TrackState {
+/**
+ * The cues of the chosen subtitles. An online pick comes from the room when someone there has
+ * already downloaded it; otherwise this PC downloads it and shares it with the room.
+ */
+export function useSubtitleTrack(target: SubtitleTarget | null, choice: SubtitleChoice, room: SubtitleRoom): TrackState {
   const key = target ? `${target.key}|${choiceKey(choice)}` : "none";
   const [state, setState] = useState<{ key: string; track: TrackState }>({ key: "", track: { status: "off" } });
   const file = target?.file ?? null;
   const infoHash = file?.infoHash ?? null;
   const fileIndex = file?.fileIndex ?? null;
   const stream = choice.kind === "file" ? choice.stream : null;
-  const onlineId = choice.kind === "online" ? choice.id : null;
+  const online = choice.kind === "online" ? choice : null;
+  const onlineId = online?.id ?? null;
+  const language = online?.language ?? null;
+  const release = online?.release ?? null;
+  // The shared list changes as people pick subtitles; that alone shouldn't reload this one.
+  const roomRef = useRef(room);
+  useEffect(() => {
+    roomRef.current = room;
+  });
 
   useEffect(() => {
     if (!backrow || (stream === null && onlineId === null)) return;
@@ -61,11 +105,16 @@ export function useSubtitleTrack(target: SubtitleTarget | null, choice: Subtitle
     let timer: number | undefined;
     const set = (track: TrackState) => !cancelled && setState({ key, track });
 
-    if (onlineId !== null) {
-      api.downloadSubtitle(onlineId).then(
-        (text) => set({ status: "ready", cues: parseSubtitles(text), growing: false }),
-        (error: unknown) => set({ status: "error", error: message(error) }),
-      );
+    if (onlineId !== null && language !== null && release !== null) {
+      void (async () => {
+        const inRoom = () => roomRef.current.shared.some((s) => s.id === onlineId);
+        const fromRoom = inRoom() ? await roomRef.current.fetch(onlineId) : null;
+        const text = fromRoom ?? (await api.downloadSubtitle(onlineId));
+        set({ status: "ready", cues: parseSubtitles(text), growing: false });
+        if (!inRoom() && text.length <= MAX_SUBTITLE_CHARS) {
+          roomRef.current.share({ id: onlineId, language, release: release.slice(0, MAX_RELEASE_LENGTH) }, text);
+        }
+      })().catch((error: unknown) => set({ status: "error", error: message(error) }));
     } else if (infoHash !== null && fileIndex !== null && stream !== null) {
       const poll = () =>
         api.embeddedSubtitle(infoHash, fileIndex, stream).then(
@@ -81,7 +130,7 @@ export function useSubtitleTrack(target: SubtitleTarget | null, choice: Subtitle
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [key, infoHash, fileIndex, stream, onlineId]);
+  }, [key, infoHash, fileIndex, stream, onlineId, language, release]);
 
   if (choice.kind === "off" || !target) return { status: "off" };
   if (!backrow) return { status: "error", error: "Subtitles work in the BackRow app." };
@@ -236,20 +285,26 @@ export function SubtitleMenu({
   subs,
   track,
   search,
+  shared,
   size,
   onChoose,
   onOffset,
   onSize,
+  onAddFile,
   onClose,
 }: {
   target: SubtitleTarget | null;
   subs: MovieSubtitles;
   track: TrackState;
   search: SearchState;
+  /** Subtitle files friends already downloaded: free to pick. */
+  shared: SharedSubtitle[];
   size: SubtitleSize;
   onChoose: (choice: SubtitleChoice) => void;
   onOffset: (sec: number) => void;
   onSize: (size: SubtitleSize) => void;
+  /** Null when files can't be added (outside the app). */
+  onAddFile: ((file: File) => Promise<void>) | null;
   onClose: () => void;
 }) {
   const { choice } = subs;
@@ -259,6 +314,16 @@ export function SubtitleMenu({
     choice.kind === "online" ? choice.language : choice.kind === "file" || embedded.some((s) => s.isText) ? "file" : "ar",
   );
   const ref = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const addFile = (file: File | undefined) => {
+    if (!file || !onAddFile) return;
+    setAdding({ busy: true, error: null });
+    onAddFile(file).then(
+      () => setAdding({ busy: false, error: null }),
+      (error: unknown) => setAdding({ busy: false, error: message(error) }),
+    );
+  };
 
   useEffect(() => {
     // Focus the menu itself, so Tab moves through it and Escape closes it.
@@ -281,11 +346,11 @@ export function SubtitleMenu({
     };
   }, [onClose]);
 
-  const results = search.status === "done" ? search.results : [];
+  const options = (language: SubtitleLanguage) => onlineOptions(language, shared, search);
   const counts: Record<Tab, number | null> = {
     file: embedded.length,
-    ar: search.status === "done" ? results.filter((r) => r.language === "ar").length : null,
-    en: search.status === "done" ? results.filter((r) => r.language === "en").length : null,
+    ar: search.status === "done" || shared.length ? options("ar").length : null,
+    en: search.status === "done" || shared.length ? options("en").length : null,
   };
   const tabs: { id: Tab; label: string }[] = [
     { id: "file", label: "In the file" },
@@ -299,12 +364,39 @@ export function SubtitleMenu({
     <div className="subs-menu" ref={ref} role="dialog" aria-label="Subtitles" tabIndex={-1}>
       <div className="subs-head">
         <h2>Subtitles</h2>
-        {choice.kind !== "off" && (
-          <button className="btn btn-text" onClick={() => onChoose({ kind: "off" })}>
-            Turn off
-          </button>
-        )}
+        <div className="subs-actions">
+          {onAddFile && (
+            <button
+              className="btn btn-text"
+              disabled={adding.busy}
+              title="Add an .srt or .vtt file from this PC (or drop one on the player)"
+              onClick={() => fileInput.current?.click()}
+            >
+              {adding.busy ? "Adding…" : "Add a file"}
+            </button>
+          )}
+          {choice.kind !== "off" && (
+            <button className="btn btn-text" onClick={() => onChoose({ kind: "off" })}>
+              Turn off
+            </button>
+          )}
+        </div>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".srt,.vtt"
+          hidden
+          onChange={(e) => {
+            addFile(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
       </div>
+      {adding.error && (
+        <p className="subs-note alert" role="alert">
+          {adding.error}
+        </p>
+      )}
 
       <div className="segmented" role="tablist" aria-label="Where subtitles come from">
         {tabs.map((t) => (
@@ -343,15 +435,10 @@ export function SubtitleMenu({
               })}
             </ul>
           )
-        ) : search.status === "searching" || search.status === "idle" ? (
-          <p className="subs-note">Searching OpenSubtitles…</p>
-        ) : search.status === "error" ? (
-          <p className="subs-note alert" role="alert">
-            {search.error}
-          </p>
         ) : (
-          <SearchResults
-            results={results.filter((r) => r.language === tab)}
+          <OnlineList
+            options={options(tab)}
+            search={search}
             language={tab}
             title={title ? `${title.title}${title.year ? ` (${title.year})` : ""}` : "this movie"}
             choice={choice}
@@ -406,53 +493,90 @@ export function SubtitleMenu({
   );
 }
 
-function SearchResults({
-  results,
+/** One row of the Arabic or English list: a search result, a file a friend shared, or both. */
+interface OnlineOption {
+  id: string;
+  language: SubtitleLanguage;
+  release: string;
+  result: SubtitleResult | null;
+  sharedBy: string | null;
+}
+
+/** Files friends shared come first (they're free), then the search results. */
+function onlineOptions(language: SubtitleLanguage, shared: SharedSubtitle[], search: SearchState): OnlineOption[] {
+  const results = search.status === "done" ? search.results.filter((r) => r.language === language) : [];
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const sharedHere = shared.filter((s) => s.language === language);
+  const sharedIds = new Set(sharedHere.map((s) => s.id));
+  return [
+    ...sharedHere.map((s) => ({ id: s.id, language, release: s.release, result: byId.get(s.id) ?? null, sharedBy: s.sharedBy })),
+    ...results.filter((r) => !sharedIds.has(r.id)).map((r) => ({ id: r.id, language, release: r.release, result: r, sharedBy: null })),
+  ];
+}
+
+function OnlineList({
+  options,
+  search,
   language,
   title,
   choice,
   loading,
   onChoose,
 }: {
-  results: SubtitleResult[];
+  options: OnlineOption[];
+  search: SearchState;
   language: SubtitleLanguage;
   title: string;
   choice: SubtitleChoice;
   loading: (c: SubtitleChoice) => boolean;
   onChoose: (c: SubtitleChoice) => void;
 }) {
-  if (results.length === 0) {
-    return (
+  const status =
+    search.status === "searching" || search.status === "idle" ? (
+      <p className="subs-note">Searching OpenSubtitles…</p>
+    ) : search.status === "error" ? (
+      <p className="subs-note alert" role="alert">
+        {search.error}
+      </p>
+    ) : options.length === 0 ? (
       <p className="subs-note">
         No {language === "ar" ? "Arabic" : "English"} subtitles found for {title}.
       </p>
-    );
-  }
+    ) : null;
   return (
     <>
-      <ul>
-        {results.map((r) => {
-          const c: SubtitleChoice = { kind: "online", id: r.id, language: r.language, release: r.release };
-          const on = choice.kind === "online" && choice.id === r.id;
-          const meta = [
-            r.matchesFile ? "Made for this file" : null,
-            `${compactCount(r.downloads)} downloads`,
-            r.hearingImpaired ? "Hearing impaired" : null,
-          ].filter(Boolean);
-          return (
-            <li key={r.id}>
-              <button className="subs-row" aria-pressed={on} title={r.release} onClick={() => onChoose(c)}>
-                <span className="subs-text">
-                  <b>{r.release}</b>
-                  <small className={r.matchesFile ? "match" : ""}>{meta.join(" · ")}</small>
-                </span>
-                <RowState on={on} loading={loading(c)} />
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="subs-note fine">From OpenSubtitles. Each new pick counts toward your 5 downloads a day.</p>
+      {options.length > 0 && (
+        <ul>
+          {options.map((o) => {
+            const c: SubtitleChoice = { kind: "online", id: o.id, language: o.language, release: o.release };
+            const on = choice.kind === "online" && choice.id === o.id;
+            const r = o.result;
+            const meta = [
+              o.sharedBy ? (o.id.startsWith("u") ? `Added by ${o.sharedBy}` : `${o.sharedBy} has it, free to use`) : null,
+              r?.matchesFile ? "Made for this file" : null,
+              r ? `${compactCount(r.downloads)} downloads` : null,
+              r?.hearingImpaired ? "Hearing impaired" : null,
+            ].filter(Boolean);
+            return (
+              <li key={o.id}>
+                <button className="subs-row" aria-pressed={on} title={o.release} onClick={() => onChoose(c)}>
+                  <span className="subs-text">
+                    <b>{o.release}</b>
+                    <small className={o.sharedBy || r?.matchesFile ? "match" : ""}>{meta.join(" · ")}</small>
+                  </span>
+                  <RowState on={on} loading={loading(c)} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {status}
+      {options.length > 0 && (
+        <p className="subs-note fine">
+          From OpenSubtitles. A new pick uses 1 of your 5 downloads a day, then it's shared with the room so friends get it free.
+        </p>
+      )}
     </>
   );
 }

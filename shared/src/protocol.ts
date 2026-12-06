@@ -1,12 +1,20 @@
 // Messages between the web app and a room, over one WebSocket at /ws/<ROOM_CODE>.
 // The server owns one playback state per room; clients send actions and follow its broadcasts.
 
+import type { SubtitleLanguage } from "./desktop.js";
 import type { PlaybackSource, PlaybackState } from "./playback.js";
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
-/** Max size of one incoming message, in bytes. */
+/** Max size of one incoming message, in bytes. A shared subtitle file may be bigger. */
 export const MAX_MESSAGE_BYTES = 16 * 1024;
+/** Max size of a message that shares a subtitle file with the room. */
+export const MAX_SUBTITLE_MESSAGE_BYTES = 600 * 1024;
+/** Max length of one shared subtitle file (a feature film's SRT is usually 50 to 150 KB). */
+export const MAX_SUBTITLE_CHARS = 512 * 1024;
+export const MAX_RELEASE_LENGTH = 300;
+/** The room keeps this many shared subtitle files per movie; the oldest goes first. */
+export const MAX_SHARED_SUBTITLES = 12;
 export const MAX_NAME_LENGTH = 32;
 export const MAX_CHAT_LENGTH = 500;
 export const MAX_URL_LENGTH = 2048;
@@ -46,7 +54,32 @@ export type ClientMessage =
   | { type: "stats"; stats: MemberStats | null }
   | { type: "setWaitForBuffering"; enabled: boolean }
   | { type: "kick"; memberId: string }
-  | { type: "endRoom" };
+  | { type: "endRoom" }
+  /** A subtitle file this member downloaded, for anyone in the room to use without downloading it again. */
+  | { type: "shareSubtitle"; id: string; language: SubtitleLanguage; release: string; text: string }
+  /** Asks the room for a shared subtitle file's text. */
+  | { type: "getSubtitle"; id: string }
+  /** The host's subtitles, which everyone else's app then turns on (host only). */
+  | { type: "pickSubtitle"; pick: SubtitlePick };
+
+/** Subtitles the host turned on: a track inside the movie file, or a file shared in the room. */
+export type SubtitlePick = { kind: "off" } | { kind: "file"; stream: number } | { kind: "shared"; id: string };
+
+/** The host's latest pick; n counts picks, so picking the same subtitles again still reaches everyone. */
+export interface HostSubtitlePick {
+  pick: SubtitlePick;
+  n: number;
+}
+
+/** A subtitle file someone in the room downloaded or added for the playing movie. */
+export interface SharedSubtitle {
+  /** The file's id at OpenSubtitles, or "u" and 12 hex digits for a file someone added from their PC. */
+  id: string;
+  language: SubtitleLanguage;
+  release: string;
+  /** Who downloaded or added it. */
+  sharedBy: string;
+}
 
 /** What each member's helper reports about their download, shown in the member list. */
 export interface MemberStats {
@@ -95,11 +128,19 @@ export type ServerMessage =
       members: Member[];
       chat: ChatMessage[];
       settings: RoomSettings;
+      subtitles: SharedSubtitle[];
+      subtitlePick: HostSubtitlePick | null;
     }
   | { type: "state"; playback: PlaybackState }
   | { type: "members"; members: Member[] }
   | { type: "settings"; settings: RoomSettings }
   | { type: "chat"; message: ChatMessage }
+  /** The subtitle files shared for the playing movie (sent whenever the list changes). */
+  | { type: "subtitles"; subtitles: SharedSubtitle[] }
+  /** A shared subtitle file's text, for the member who asked; null when the room doesn't have it. */
+  | { type: "subtitle"; id: string; text: string | null }
+  /** The host's subtitles for the playing movie; null until the host picks. */
+  | { type: "subtitlePick"; subtitlePick: HostSubtitlePick | null }
   | { type: "pong"; clientTime: number; serverTime: number }
   | { type: "closed"; reason: CloseReason }
   | { type: "error"; message: string };
@@ -184,8 +225,29 @@ function parseStats(d: unknown): MemberStats | null | undefined {
   };
 }
 
+function subtitleId(value: unknown): value is string {
+  return typeof value === "string" && /^(\d{1,12}|u[0-9a-f]{12})$/.test(value);
+}
+
+function subtitlePick(value: unknown): SubtitlePick | null {
+  if (!isRecord(value)) return null;
+  switch (value.kind) {
+    case "off":
+      return { kind: "off" };
+    case "file":
+      return typeof value.stream === "number" && Number.isInteger(value.stream) && value.stream >= 0 && value.stream < 1000
+        ? { kind: "file", stream: value.stream }
+        : null;
+    case "shared":
+      return subtitleId(value.id) ? { kind: "shared", id: value.id } : null;
+    default:
+      return null;
+  }
+}
+
 /** Parses untrusted text from a client. Returns null for anything that isn't a valid message. */
 export function parseClientMessage(raw: string): ClientMessage | null {
+  if (raw.length > MAX_SUBTITLE_MESSAGE_BYTES) return null;
   let d: unknown;
   try {
     d = JSON.parse(raw);
@@ -193,6 +255,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     return null;
   }
   if (!isRecord(d)) return null;
+  // Only a shared subtitle file may be larger than an ordinary message.
+  if (d.type !== "shareSubtitle" && raw.length > MAX_MESSAGE_BYTES) return null;
   switch (d.type) {
     case "join":
       if (!id(d.inviteToken) || !id(d.memberId) || !text(d.name, MAX_NAME_LENGTH)) return null;
@@ -238,6 +302,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return id(d.memberId) ? { type: "kick", memberId: d.memberId } : null;
     case "endRoom":
       return { type: "endRoom" };
+    case "shareSubtitle":
+      if (!subtitleId(d.id) || (d.language !== "ar" && d.language !== "en")) return null;
+      if (!text(d.release, MAX_RELEASE_LENGTH) || !text(d.text, MAX_SUBTITLE_CHARS)) return null;
+      return { type: "shareSubtitle", id: d.id, language: d.language, release: d.release.trim(), text: d.text };
+    case "getSubtitle":
+      return subtitleId(d.id) ? { type: "getSubtitle", id: d.id } : null;
+    case "pickSubtitle": {
+      const pick = subtitlePick(d.pick);
+      return pick ? { type: "pickSubtitle", pick } : null;
+    }
     default:
       return null;
   }

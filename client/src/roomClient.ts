@@ -6,7 +6,9 @@ import {
   type CloseReason,
   type Member,
   type PlaybackState,
+  type HostSubtitlePick,
   type RoomSettings,
+  type SharedSubtitle,
 } from "@backrow/shared";
 import { serverOrigin } from "./desktop";
 
@@ -19,6 +21,10 @@ export interface RoomSnapshot {
   members: Member[];
   chat: ChatMessage[];
   settings: RoomSettings;
+  /** Subtitle files people in the room downloaded for the playing movie. */
+  subtitles: SharedSubtitle[];
+  /** The host's subtitles, which this app turns on too (unless this is the host). */
+  subtitlePick: HostSubtitlePick | null;
   closedReason: CloseReason | null;
   error: string | null;
   roundTripMs: number | null;
@@ -26,6 +32,8 @@ export interface RoomSnapshot {
 
 const PING_INTERVAL_MS = 10_000;
 const MAX_RECONNECT_DELAY_MS = 10_000;
+/** Give up on the room's copy of a subtitle after this long (the app downloads it instead). */
+const SUBTITLE_TIMEOUT_MS = 15_000;
 
 /**
  * One room's WebSocket: joins, reconnects with the same member id after drops,
@@ -37,6 +45,8 @@ export class RoomClient {
   private timers: number[] = [];
   private reconnectDelay = 1000;
   private stopped = false;
+  /** Callers waiting for a shared subtitle's text, by id. */
+  private subtitleWaiters = new Map<string, ((text: string | null) => void)[]>();
   readonly clock = new ClockSync();
   snapshot: RoomSnapshot = {
     connection: "connecting",
@@ -47,6 +57,8 @@ export class RoomClient {
     members: [],
     chat: [],
     settings: { waitForBuffering: true },
+    subtitles: [],
+    subtitlePick: null,
     closedReason: null,
     error: null,
     roundTripMs: null,
@@ -83,6 +95,25 @@ export class RoomClient {
 
   send(message: ClientMessage): void {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  /** A subtitle file someone in the room shared; null if the room no longer has it or doesn't answer. */
+  fetchSubtitle(id: string): Promise<string | null> {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (text: string | null) => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        const rest = (this.subtitleWaiters.get(id) ?? []).filter((w) => w !== finish);
+        if (rest.length) this.subtitleWaiters.set(id, rest);
+        else this.subtitleWaiters.delete(id);
+        resolve(text);
+      };
+      const timer = window.setTimeout(() => finish(null), SUBTITLE_TIMEOUT_MS);
+      this.subtitleWaiters.set(id, [...(this.subtitleWaiters.get(id) ?? []), finish]);
+      this.send({ type: "getSubtitle", id });
+    });
   }
 
   /** Sends a control action against the version this client last saw. */
@@ -125,6 +156,8 @@ export class RoomClient {
             members: message.members,
             chat: message.chat,
             settings: message.settings,
+            subtitles: message.subtitles ?? [],
+            subtitlePick: message.subtitlePick ?? null,
           });
         case "state":
           return this.update({ playback: message.playback });
@@ -134,6 +167,13 @@ export class RoomClient {
           return this.update({ settings: message.settings });
         case "chat":
           return this.update({ chat: [...this.snapshot.chat, message.message].slice(-500) });
+        case "subtitles":
+          return this.update({ subtitles: message.subtitles });
+        case "subtitlePick":
+          return this.update({ subtitlePick: message.subtitlePick });
+        case "subtitle":
+          for (const waiter of this.subtitleWaiters.get(message.id) ?? []) waiter(message.text);
+          return;
         case "pong":
           this.clock.addSample(message.clientTime, message.serverTime, Date.now());
           return this.update({ roundTripMs: this.clock.roundTrip });

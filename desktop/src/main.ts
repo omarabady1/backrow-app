@@ -159,6 +159,11 @@ async function main(): Promise<void> {
     if (typeof id !== "string") throw new HttpError(400, "Bad subtitle id");
     return openSubtitles.download(id);
   });
+  handle("addSubtitleFile", (bytes: unknown, fileName: unknown) => {
+    if (!(bytes instanceof Uint8Array)) throw new HttpError(400, "Send the file's bytes");
+    if (typeof fileName !== "string" || fileName.length > 500) throw new HttpError(400, "Bad file name");
+    return openSubtitles.add(bytes, fileName);
+  });
   handle("downloads", () => [...store.downloads]);
   handle("decide", async (infoHash: unknown, keep: unknown) => {
     const h = hash(infoHash);

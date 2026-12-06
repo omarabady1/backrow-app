@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { activeCues, lineDirection, parseSubtitles, titleFromFileName } from "./subtitles.js";
+import { activeCues, guessLanguage, lineDirection, parseSubtitles, titleFromFileName } from "./subtitles.js";
+
+describe("guessLanguage", () => {
+  const srt = (line: string) => `1\n00:00:01,000 --> 00:00:02,000\n${line}\n`;
+  it("goes by the script most of the text is in", () => {
+    expect(guessLanguage(parseSubtitles(srt("مرحبا بك يا Paul")))).toBe("ar");
+    expect(guessLanguage(parseSubtitles(srt("Hello there, مرحبا")))).toBe("en");
+    expect(guessLanguage([])).toBe("en");
+  });
+});
 
 const SRT = `\uFEFF1
 00:00:01,000 --> 00:00:03,500

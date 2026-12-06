@@ -106,6 +106,16 @@ export interface SubtitleText {
 /** The languages subtitle search looks for. */
 export type SubtitleLanguage = "ar" | "en";
 
+/** A subtitle file someone added from their PC, kept with the app's subtitle downloads. */
+export interface AddedSubtitle {
+  /** "u" and 12 hex digits, from the file's text. */
+  id: string;
+  /** Guessed from the text's script. */
+  language: SubtitleLanguage;
+  /** The file's name, without .srt or .vtt. */
+  release: string;
+}
+
 /** One subtitle file found online for the playing movie. */
 export interface SubtitleResult {
   /** The file's id at the subtitle site, for downloadSubtitle(). */
@@ -148,6 +158,8 @@ export interface BackRowApi {
   searchSubtitles(fileName: string, file: { infoHash: string; fileIndex: number } | null): Promise<SubtitleResult[]>;
   /** One search result's subtitles, as SRT or WebVTT text. Each download counts against a daily allowance. */
   downloadSubtitle(id: string): Promise<string>;
+  /** Keeps a subtitle file (.srt or .vtt) from this PC; downloadSubtitle(id) then reads it back. */
+  addSubtitleFile(bytes: Uint8Array, fileName: string): Promise<AddedSubtitle>;
   /** Invite links opened while the app runs (backrow://…) arrive here, as app paths like /r/CODE#t=…. */
   onOpenPath(listener: (path: string) => void): () => void;
 }

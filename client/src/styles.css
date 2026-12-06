@@ -148,7 +148,8 @@ a.btn { text-decoration: none; color: var(--text); }
 .subs-menu:focus { outline: none; }
 .subs-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 .subs-head h2 { font-size: var(--fs-section); font-weight: 600; }
-.subs-head .btn { height: 30px; margin-right: -8px; }
+.subs-head .btn { height: 30px; }
+.subs-actions { display: flex; gap: 2px; margin-right: -8px; }
 .segmented { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: #000; }
 .segmented button { flex: 1; height: 32px; padding: 0 12px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; transition: background 0.15s, color 0.15s; }
 .segmented button:hover { color: var(--text); }
