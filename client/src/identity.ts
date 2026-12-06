@@ -1,3 +1,5 @@
+import { serverOrigin } from "./desktop";
+
 // What this browser remembers: the display name, and per room the member id, invite token and host key.
 
 const NAME_KEY = "wp.name";
@@ -40,14 +42,16 @@ export function saveHostKey(code: string, hostKey: string): void {
   localStorage.setItem(`wp.room.${code}.host`, hostKey);
 }
 
+/** Invite links point at the website, which opens the app (or offers to install it). */
 export function inviteLink(code: string, inviteToken: string): string {
-  return `${location.origin}/r/${code}#t=${inviteToken}`;
+  return `${serverOrigin}/r/${code}#t=${inviteToken}`;
 }
 
 /** Splits an invite link (or just a path) into room code and token. */
 export function parseInviteLink(link: string): { code: string; token: string | null } | null {
   try {
-    const url = new URL(link, location.origin);
+    // backrow://r/CODE#t=… reads like any other invite link once it has a normal scheme.
+    const url = new URL(link.replace(/^backrow:\/\//i, "https://backrow/"), location.origin);
     const match = /^\/r\/([A-Z0-9]{6})$/.exec(url.pathname);
     if (!match?.[1]) return null;
     return { code: match[1], token: new URLSearchParams(url.hash.slice(1)).get("t") };

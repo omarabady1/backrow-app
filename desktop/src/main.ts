@@ -1,0 +1,250 @@
+import { app, BrowserWindow, ipcMain, protocol, shell, type IpcMainInvokeEvent } from "electron";
+import electronUpdater from "electron-updater";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { APP_ORIGIN, DEEP_LINK_SCHEME, SERVER_ORIGIN, deepLinkPath, type AppSettings } from "@backrow/shared";
+import { handleAppRequest } from "./app-protocol.js";
+import { Converter } from "./convert.js";
+import { HttpError } from "./errors.js";
+import { findFfmpeg } from "./ffmpeg.js";
+import { Loopback } from "./loopback.js";
+import { DownloadStore } from "./store.js";
+import { TorrentEngine } from "./torrents.js";
+
+const IDLE_CHECK_MS = 30_000;
+const SWEEP_MS = 60 * 60_000;
+/** Development: load the window from Vite and talk to the local room server. */
+const DEV_RENDERER_URL = process.env.BACKROW_RENDERER_URL ?? null;
+const serverOrigin = process.env.BACKROW_SERVER_ORIGIN ?? SERVER_ORIGIN;
+
+// The app's own scheme behaves like https (storage, fetch, streaming video), but serves only what this app answers.
+protocol.registerSchemesAsPrivileged([
+  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
+
+const dataDir = join(app.getPath("appData"), "BackRow");
+app.setPath("userData", dataDir);
+
+function log(message: string): void {
+  const line = `${new Date().toISOString()} ${message}\n`;
+  if (app.isPackaged) {
+    try {
+      appendFileSync(join(dataDir, "backrow.log"), line);
+    } catch {
+      // Nowhere to log to.
+    }
+  } else {
+    process.stdout.write(line);
+  }
+}
+
+function deepLinkFrom(argv: string[]): string | null {
+  for (const arg of argv) {
+    const path = deepLinkPath(arg);
+    if (path) return path;
+  }
+  return null;
+}
+
+// One BackRow at a time: a second launch (say, from an invite link) hands its link to the first.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+} else {
+  void main().catch((error: unknown) => {
+    log(`Failed to start: ${error instanceof Error ? error.stack : String(error)}`);
+    app.exit(1);
+  });
+}
+
+async function main(): Promise<void> {
+  // Invite links (backrow://…) open this app. In development, Windows must also be told the script.
+  if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+  else app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME, process.execPath, [fileURLToPath(new URL("..", import.meta.url))]);
+
+  let window: BrowserWindow | null = null;
+  app.on("second-instance", (_event, argv) => {
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
+    const path = deepLinkFrom(argv);
+    if (path) window.webContents.send("open-path", path);
+  });
+
+  await app.whenReady();
+  const store = await DownloadStore.open(dataDir);
+  const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`));
+  const loopback = new Loopback(engine);
+  await loopback.start();
+  const ffmpeg = findFfmpeg(app.isPackaged ? process.resourcesPath : null);
+  if (!ffmpeg) log("No FFmpeg: only MP4 and WebM files will play");
+  const converter = ffmpeg ? new Converter(ffmpeg) : null;
+  const rendererDir = fileURLToPath(new URL("./renderer/", import.meta.url));
+
+  protocol.handle("app", (request) =>
+    handleAppRequest(request, {
+      engine,
+      converter,
+      inputUrl: (infoHash, index) => loopback.url(infoHash, index),
+      rendererDir,
+      serverOrigin,
+    }),
+  );
+
+  // What the window may ask for (see preload.ts and BackRowApi).
+  const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => Promise<R> | R) =>
+    ipcMain.handle(channel, async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+      if (!isAppFrame(event)) throw new Error("Not allowed");
+      try {
+        return await fn(...(args as A));
+      } catch (error) {
+        // Only the message crosses over; keep it readable.
+        throw new Error(error instanceof Error ? error.message : String(error), { cause: error });
+      }
+    });
+  handle("version", () => app.getVersion());
+  handle("addTorrent", (source: unknown) => {
+    if (typeof source === "string") return engine.add(source);
+    if (source instanceof Uint8Array) return engine.add(source);
+    throw new HttpError(400, "Send a magnet link or a .torrent file");
+  });
+  handle("fileStatus", (infoHash: unknown, index: unknown) => engine.status(hash(infoHash), fileIndex(index)));
+  handle("mediaInfo", (infoHash: unknown, index: unknown) => {
+    if (!converter) throw new HttpError(501, "This copy of BackRow can't read video files");
+    const h = hash(infoHash);
+    const i = fileIndex(index);
+    return converter.probe(`${h}/${i}`, loopback.url(h, i));
+  });
+  handle("release", (infoHash: unknown) => engine.release(hash(infoHash)));
+  handle("downloads", () => [...store.downloads]);
+  handle("decide", async (infoHash: unknown, keep: unknown) => {
+    const h = hash(infoHash);
+    if (typeof keep !== "boolean") throw new HttpError(400, "Say keep or delete");
+    if (await engine.isActive(h)) throw new HttpError(409, "That download is still in use");
+    await store.decide(h, keep);
+    return [...store.downloads];
+  });
+  handle("reveal", (infoHash: unknown) => {
+    const h = hash(infoHash);
+    if (!store.downloads.some((d) => d.infoHash === h)) throw new HttpError(404, "No such download");
+    void shell.openPath(store.downloadDir(h));
+  });
+  handle("settings", () => store.settings);
+  handle("updateSettings", async (patch: unknown) => {
+    const settings = await store.updateSettings(parseSettings(patch));
+    engine.applySettings();
+    return settings;
+  });
+
+  window = createWindow(deepLinkFrom(process.argv) ?? "/");
+  window.on("closed", () => (window = null));
+
+  const idleTimer = setInterval(() => void engine.releaseIdle().catch((e: Error) => log(e.message)), IDLE_CHECK_MS);
+  const sweep = () =>
+    void store.sweep().then(
+      (n) => n && log(`Deleted ${n} download(s) nobody kept`),
+      (e: Error) => log(e.message),
+    );
+  sweep();
+  const sweepTimer = setInterval(sweep, SWEEP_MS);
+
+  if (app.isPackaged) {
+    electronUpdater.autoUpdater.logger = { info: log, warn: log, error: log, debug: () => undefined };
+    void electronUpdater.autoUpdater.checkForUpdatesAndNotify().catch((e: Error) => log(`Update check: ${e.message}`));
+  }
+
+  let quitting = false;
+  app.on("window-all-closed", () => app.quit());
+  app.on("before-quit", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    quitting = true;
+    clearInterval(idleTimer);
+    clearInterval(sweepTimer);
+    converter?.stopAll();
+    loopback.close();
+    // Quitting ends this person's parties: downloads then wait for a keep-or-delete answer.
+    void (async () => {
+      for (const entry of store.downloads) {
+        if (entry.state === "active") await engine.release(entry.infoHash).catch(() => undefined);
+      }
+      await engine.destroy();
+      app.exit(0);
+    })();
+  });
+}
+
+function createWindow(path: string): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    minWidth: 720,
+    minHeight: 480,
+    backgroundColor: "#000000",
+    title: "BackRow",
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      // A watch party starts playing when the room does, without a click first.
+      autoplayPolicy: "no-user-gesture-required",
+    },
+  });
+  window.removeMenu();
+  // Links to other sites open in the person's browser; the window stays on the app.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://")) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  window.webContents.on("will-navigate", (event, url) => {
+    if (!isAppUrl(url)) {
+      event.preventDefault();
+      if (url.startsWith("https://")) void shell.openExternal(url);
+    }
+  });
+  if (!app.isPackaged) {
+    window.webContents.on("before-input-event", (_event, input) => {
+      if (input.type === "keyDown" && input.key === "F12") window.webContents.toggleDevTools();
+    });
+  }
+  void window.loadURL(new URL(path, DEV_RENDERER_URL ?? `${APP_ORIGIN}/`).href);
+  return window;
+}
+
+function isAppUrl(url: string): boolean {
+  return url.startsWith(`${APP_ORIGIN}/`) || (DEV_RENDERER_URL !== null && url.startsWith(DEV_RENDERER_URL));
+}
+
+function isAppFrame(event: IpcMainInvokeEvent): boolean {
+  return isAppUrl(event.senderFrame?.url ?? "");
+}
+
+function hash(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{40}$/.test(value)) throw new HttpError(400, "Bad torrent id");
+  return value;
+}
+
+function fileIndex(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new HttpError(400, "Bad file number");
+  return value;
+}
+
+function parseSettings(body: unknown): Partial<AppSettings> {
+  if (typeof body !== "object" || body === null) throw new HttpError(400, "Expected settings");
+  const input = body as Record<string, unknown>;
+  const patch: Partial<AppSettings> = {};
+  if (input.uploadLimitKBps !== undefined) {
+    const kbps = input.uploadLimitKBps;
+    if (typeof kbps !== "number" || !Number.isFinite(kbps) || kbps < 1 || kbps > 1_000_000) {
+      throw new HttpError(400, "Upload limit must be at least 1 KB/s");
+    }
+    patch.uploadLimitKBps = Math.round(kbps);
+  }
+  if (input.alwaysKeep !== undefined) {
+    if (typeof input.alwaysKeep !== "boolean") throw new HttpError(400, "alwaysKeep must be true or false");
+    patch.alwaysKeep = input.alwaysKeep;
+  }
+  return patch;
+}

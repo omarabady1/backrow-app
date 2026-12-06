@@ -8,8 +8,8 @@ import type { Room } from "./room.js";
 
 export { Room } from "./room.js";
 
-// The web app's files are served by Workers static assets (see wrangler.jsonc);
-// only /healthz, /api/* and /ws/* reach this code.
+// The website's files are served by Workers static assets (see wrangler.jsonc);
+// only /healthz, /api/* and /ws/* reach this code. The desktop app uses /api and /ws.
 
 interface Env {
   ROOMS: DurableObjectNamespace<Room>;
@@ -37,7 +37,9 @@ async function createRoom(env: Env): Promise<Response> {
     const room = env.ROOMS.get(env.ROOMS.idFromName(code));
     if (await room.init(secrets)) {
       const body: CreateRoomResponse = { code, ...secrets };
-      return Response.json(body, { status: 201 });
+      // The desktop app calls from its own app:// origin. Rooms are open to anyone with the
+      // link anyway, and no cookies are involved, so any origin may create one.
+      return Response.json(body, { status: 201, headers: { "access-control-allow-origin": "*" } });
     }
   }
   return new Response("Could not create a room", { status: 503 });

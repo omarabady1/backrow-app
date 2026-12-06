@@ -1,23 +1,18 @@
 import { useState, type FormEvent } from "react";
 import type { TorrentInfo } from "@backrow/shared";
-import { HELPER_DOWNLOAD_URL, addMagnet, addTorrentFile } from "./helperClient";
-import type { HelperState } from "./useHelper";
+import { api } from "./desktop";
 import type { RoomClient } from "./roomClient";
 import { formatBytes } from "./format";
 
-const VIDEO_FILE = /\.(mp4|m4v|webm|mkv|mov)$/i;
+const VIDEO_FILE = /\.(mp4|m4v|webm|mkv|mov|avi)$/i;
 
 /** The host's sheet: load a movie (torrent or link), room settings, and ending the party. */
 export function HostTools({
   client,
-  helper,
-  onRetry,
   waitForBuffering,
   onDone,
 }: {
   client: RoomClient;
-  helper: HelperState;
-  onRetry: () => void;
   waitForBuffering: boolean;
   onDone: () => void;
 }) {
@@ -26,7 +21,7 @@ export function HostTools({
       <section>
         <h2 id="host-title">Load a movie</h2>
         <p className="lede">It starts for everyone in the room at the same moment.</p>
-        <TorrentPicker client={client} helper={helper} onRetry={onRetry} onDone={onDone} />
+        <TorrentPicker client={client} onDone={onDone} />
         <UrlPicker client={client} onDone={onDone} />
       </section>
       <section>
@@ -69,28 +64,6 @@ export function HostTools({
   );
 }
 
-/** How to get the helper running, for anyone whose PC doesn't have it yet. */
-export function HelperSteps({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="helper-steps">
-      <p>Torrents play through the BackRow Helper, a small app that downloads your own copy while you watch.</p>
-      <ol>
-        <li>
-          <a href={HELPER_DOWNLOAD_URL} target="_blank" rel="noreferrer">
-            Download the helper
-          </a>
-          . If Windows warns it's unrecognised, choose More info, then Run anyway.
-        </li>
-        <li>Run it. It sits in the system tray, near the clock.</li>
-        <li>If your browser asks to let this site reach apps on your device, choose Allow.</li>
-      </ol>
-      <button className="btn btn-out" onClick={onRetry}>
-        Check again
-      </button>
-    </div>
-  );
-}
-
 function UrlPicker({ client, onDone }: { client: RoomClient; onDone: () => void }) {
   const [url, setUrl] = useState("");
   function load(event: FormEvent) {
@@ -121,17 +94,7 @@ function UrlPicker({ client, onDone }: { client: RoomClient; onDone: () => void 
 }
 
 /** Open a .torrent or paste a magnet, confirm the rights, pick the video file inside. */
-function TorrentPicker({
-  client,
-  helper,
-  onRetry,
-  onDone,
-}: {
-  client: RoomClient;
-  helper: HelperState;
-  onRetry: () => void;
-  onDone: () => void;
-}) {
+function TorrentPicker({ client, onDone }: { client: RoomClient; onDone: () => void }) {
   const [magnet, setMagnet] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [rights, setRights] = useState(false);
@@ -148,7 +111,8 @@ function TorrentPicker({
     setError(null);
     setInfo(null);
     try {
-      const result = file ? await addTorrentFile(file) : await addMagnet(magnet.trim());
+      const source = file ? new Uint8Array(await file.arrayBuffer()) : magnet.trim();
+      const result = await api().addTorrent(source);
       setInfo(result);
       const videos = result.files.filter((f) => VIDEO_FILE.test(f.name));
       const biggest = [...videos].sort((a, b) => b.length - a.length)[0];
@@ -179,9 +143,6 @@ function TorrentPicker({
     onDone();
   }
 
-  if (helper.status === "checking") return <p className="lede">Looking for the BackRow Helper on this PC…</p>;
-  if (helper.status === "missing") return <HelperSteps onRetry={onRetry} />;
-
   if (info) {
     return (
       <fieldset className="files">
@@ -192,7 +153,7 @@ function TorrentPicker({
             <span className="file-name">{f.name}</span>
             <span className="file-meta num">
               {formatBytes(f.length)}
-              {!VIDEO_FILE.test(f.name) ? " · not a video" : /\.(mkv|mov)$/i.test(f.name) ? " · may not play, MP4 is safest" : ""}
+              {!VIDEO_FILE.test(f.name) && " · not a video"}
             </span>
           </label>
         ))}

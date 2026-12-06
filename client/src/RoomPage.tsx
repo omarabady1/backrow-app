@@ -13,10 +13,10 @@ import {
 import { inviteLink, roomIdentity, saveName, savedName } from "./identity";
 import { RoomClient, type RoomSnapshot } from "./roomClient";
 import { useVideoSync } from "./useVideoSync";
-import { useHelper, type HelperState } from "./useHelper";
 import { useTorrentSource, type TorrentSourceState } from "./useTorrentSource";
-import { HostTools, HelperSteps } from "./HostTools";
-import { decide, release } from "./helperClient";
+import { HostTools } from "./HostTools";
+import { backrow } from "./desktop";
+import { Player, type PlayerMedia } from "./player";
 import { formatBytes, formatSpeed } from "./format";
 import { Avatar, Icon, Lobby, Mark, nameColor } from "./ui";
 
@@ -124,10 +124,14 @@ function Room({
   const hostSheet = useRef<HTMLDialogElement>(null);
   const playback = room.playback;
   const source = playback?.source ?? null;
-  const { helper, retry } = useHelper(room.isHost || source?.kind === "torrent");
-  const torrent = useTorrentSource(room.closedReason ? null : source, helper, client, videoRef);
-  const videoUrl = source?.kind === "url" ? source.url : torrent.status === "ready" ? torrent.url : null;
-  const { autoplayBlocked, unblock } = useVideoSync(videoRef, client, playback, videoUrl);
+  const player = useMemo(() => new Player(videoRef), []);
+  const torrent = useTorrentSource(room.closedReason ? null : source, client, player);
+  const media = useMemo<PlayerMedia | null>(
+    () =>
+      source?.kind === "url" ? { kind: "direct", url: source.url } : torrent.status === "ready" ? torrent.media : null,
+    [source, torrent],
+  );
+  const { autoplayBlocked, unblock } = useVideoSync(player, client, playback, media);
 
   if (room.closedReason) {
     const closed = CLOSED[room.closedReason];
@@ -138,7 +142,7 @@ function Room({
           <p className="lede">{closed.text}</p>
         </div>
         {room.closedReason === "ended" && (room.chat.length > 0 || source) && <Recap room={room} />}
-        {source?.kind === "torrent" && helper.status === "ready" && (
+        {source?.kind === "torrent" && backrow && (
           <KeepOrDelete infoHash={source.infoHash} name={source.fileName} size={source.fileSize} />
         )}
         <div className="actions">
@@ -183,8 +187,6 @@ function Room({
             <ScreenOverlay
               isHost={room.isHost}
               source={source}
-              helper={helper}
-              onRetry={retry}
               torrent={torrent}
               autoplayBlocked={autoplayBlocked}
               unblock={unblock}
@@ -193,7 +195,7 @@ function Room({
             <Toast action={playback?.lastAction ?? null} version={playback?.version ?? 0} />
           </div>
           <Controls
-            videoRef={videoRef}
+            player={player}
             playerRef={playerRef}
             client={client}
             status={playback?.status ?? "idle"}
@@ -229,8 +231,6 @@ function Room({
           </button>
           <HostTools
             client={client}
-            helper={helper}
-            onRetry={retry}
             waitForBuffering={room.settings.waitForBuffering}
             onDone={() => hostSheet.current?.close()}
           />
@@ -291,8 +291,6 @@ function CopyInvite({ code, token }: { code: string; token: string }) {
 function ScreenOverlay({
   isHost,
   source,
-  helper,
-  onRetry,
   torrent,
   autoplayBlocked,
   unblock,
@@ -300,8 +298,6 @@ function ScreenOverlay({
 }: {
   isHost: boolean;
   source: PlaybackSource | null;
-  helper: HelperState;
-  onRetry: () => void;
   torrent: TorrentSourceState;
   autoplayBlocked: boolean;
   unblock: () => void;
@@ -321,14 +317,6 @@ function ScreenOverlay({
         ) : (
           <p>The host hasn't picked a movie yet. Grab a snack, it starts for everyone at once.</p>
         )}
-      </div>
-    );
-  }
-  if (source.kind === "torrent" && helper.status === "missing") {
-    return (
-      <div className="over">
-        <h2>One step before the movie</h2>
-        <HelperSteps onRetry={onRetry} />
       </div>
     );
   }
@@ -364,7 +352,7 @@ function ScreenOverlay({
 }
 
 function Controls({
-  videoRef,
+  player,
   playerRef,
   client,
   status,
@@ -373,7 +361,7 @@ function Controls({
   onSeek,
   title,
 }: {
-  videoRef: RefObject<HTMLVideoElement | null>;
+  player: Player;
   playerRef: RefObject<HTMLElement | null>;
   client: RoomClient;
   status: string;
@@ -386,18 +374,17 @@ function Controls({
   const [dragging, setDragging] = useState<number | null>(null);
 
   useEffect(() => {
-    const video = videoRef.current;
+    const video = player.video;
     if (!video) return;
-    const update = () => setTime({ current: video.currentTime, duration: video.duration || 0 });
-    video.addEventListener("timeupdate", update);
-    video.addEventListener("durationchange", update);
+    const update = () => setTime({ current: player.time, duration: player.duration });
+    const events = ["timeupdate", "durationchange", "loadedmetadata", "emptied"];
+    for (const name of events) video.addEventListener(name, update);
     return () => {
-      video.removeEventListener("timeupdate", update);
-      video.removeEventListener("durationchange", update);
+      for (const name of events) video.removeEventListener(name, update);
     };
-  }, [videoRef]);
+  }, [player]);
 
-  const current = () => videoRef.current?.currentTime ?? 0;
+  const current = () => player.time;
   const playing = status === "playing" || status === "waiting";
   const shown = dragging ?? time.current;
   const pct = time.duration ? Math.min(100, (shown / time.duration) * 100) : 0;
@@ -678,9 +665,9 @@ function KeepOrDelete({ infoHash, name, size }: { infoHash: string; name: string
   const [done, setDone] = useState<string | null>(null);
   async function choose(keep: boolean) {
     try {
-      await release(infoHash).catch(() => undefined);
-      await decide(infoHash, keep);
-      setDone(keep ? "Kept. You'll find it from the helper's tray icon." : "Deleted from this PC.");
+      await backrow!.release(infoHash).catch(() => undefined);
+      await backrow!.decide(infoHash, keep);
+      setDone(keep ? "Kept. You'll find it under Downloads on the home screen." : "Deleted from this PC.");
     } catch (e) {
       setDone(e instanceof Error ? e.message : String(e));
     }

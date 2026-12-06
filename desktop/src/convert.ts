@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { BROWSER_AUDIO, type ConvertVideo, type MediaInfo } from "@backrow/shared";
 import { HttpError } from "./errors.js";
 
@@ -11,7 +10,7 @@ const MAX_JOBS = 3;
 const H264_ENCODERS = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"];
 
 /**
- * Plays files the browser can't (MKV, AC-3 or DTS sound, old codecs) by converting them
+ * Plays files Chromium can't (MKV, AC-3 or DTS sound, old codecs) by converting them
  * with FFmpeg while they download. Usually only the container and the sound change and the
  * video is copied as it is, which costs almost no CPU. Seeking restarts the conversion at
  * the new spot, so nothing has to be converted ahead of time.
@@ -34,15 +33,8 @@ export class Converter {
     return probe;
   }
 
-  /** Streams the file from startSec as fragmented MP4, which the browser plays as it arrives. */
-  async stream(
-    req: IncomingMessage,
-    res: ServerResponse,
-    key: string,
-    inputUrl: string,
-    startSec: number,
-    video: ConvertVideo,
-  ): Promise<void> {
+  /** Streams the file from startSec as fragmented MP4, which the player plays as it arrives. */
+  async stream(key: string, inputUrl: string, startSec: number, video: ConvertVideo): Promise<Response> {
     const info = await this.probe(key, inputUrl);
     const audio = info.audio.find((a) => a.isDefault) ?? info.audio[0];
     const args = ["-hide_banner", "-loglevel", "error", "-nostdin"];
@@ -56,7 +48,7 @@ export class Converter {
       if (info.video?.codec === "hevc") args.push("-tag:v", "hvc1");
     } else {
       const encoder = await this.h264Encoder();
-      if (!encoder) throw new HttpError(501, "This PC can't convert this video for the browser");
+      if (!encoder) throw new HttpError(501, "This PC can't convert this video so it plays");
       // Hardware encoders want 8-bit 4:2:0; cap at 1080p to keep it fast.
       args.push("-vf", "scale='min(1920,iw)':-2,format=yuv420p", "-c:v", encoder, "-b:v", "8M");
     }
@@ -76,16 +68,35 @@ export class Converter {
     );
 
     const job = this.start(args);
-    res.writeHead(200, { "content-type": "video/mp4", "cache-control": "no-store" });
-    if (req.method === "HEAD") {
-      job.kill();
-      return void res.end();
-    }
-    res.on("close", () => job.kill());
-    job.stdout!.pipe(res);
+    const out = job.stdout!;
+    // Reading pauses FFmpeg when the player has enough buffered; cancelling stops it.
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let open = true;
+        const close = () => {
+          if (open) controller.close();
+          open = false;
+        };
+        out.on("data", (chunk: Buffer) => {
+          if (!open) return;
+          controller.enqueue(new Uint8Array(chunk));
+          if ((controller.desiredSize ?? 1) <= 0) out.pause();
+        });
+        out.once("end", close);
+        out.once("error", close);
+        job.once("exit", () => setImmediate(close));
+      },
+      pull() {
+        out.resume();
+      },
+      cancel() {
+        job.kill();
+      },
+    }, { highWaterMark: 4 * 1024 * 1024, size: (chunk) => chunk.byteLength });
+    return new Response(body, { headers: { "content-type": "video/mp4", "cache-control": "no-store" } });
   }
 
-  /** Stops every conversion (the helper is quitting). */
+  /** Stops every conversion (the app is quitting). */
   stopAll(): void {
     for (const job of this.jobs) job.kill();
   }

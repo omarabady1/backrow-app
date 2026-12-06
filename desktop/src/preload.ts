@@ -1,0 +1,25 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { BackRowApi } from "@backrow/shared";
+
+// The window's only way into the app: window.backrow, a fixed set of calls (see BackRowApi).
+const api: BackRowApi = {
+  version: () => ipcRenderer.invoke("version"),
+  addTorrent: (source) => ipcRenderer.invoke("addTorrent", source),
+  fileStatus: (infoHash, fileIndex) => ipcRenderer.invoke("fileStatus", infoHash, fileIndex),
+  mediaInfo: (infoHash, fileIndex) => ipcRenderer.invoke("mediaInfo", infoHash, fileIndex),
+  release: (infoHash) => ipcRenderer.invoke("release", infoHash),
+  downloads: () => ipcRenderer.invoke("downloads"),
+  decide: (infoHash, keep) => ipcRenderer.invoke("decide", infoHash, keep),
+  reveal: (infoHash) => ipcRenderer.invoke("reveal", infoHash),
+  settings: () => ipcRenderer.invoke("settings"),
+  updateSettings: (patch) => ipcRenderer.invoke("updateSettings", patch),
+  onOpenPath: (listener) => {
+    const handler = (_event: unknown, path: unknown) => {
+      if (typeof path === "string") listener(path);
+    };
+    ipcRenderer.on("open-path", handler);
+    return () => ipcRenderer.off("open-path", handler);
+  },
+};
+
+contextBridge.exposeInMainWorld("backrow", api);

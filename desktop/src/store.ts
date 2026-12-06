@@ -1,48 +1,48 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  DEFAULT_HELPER_SETTINGS,
+  DEFAULT_SETTINGS,
   PENDING_DELETE_AFTER_MS,
   type DownloadEntry,
-  type HelperSettings,
+  type AppSettings,
 } from "@backrow/shared";
 
 interface SavedData {
-  settings: HelperSettings;
+  settings: AppSettings;
   downloads: DownloadEntry[];
 }
 
 /**
- * The helper's settings and the list of downloads, kept in helper.json in its data folder.
+ * The app's settings and the list of downloads, kept in backrow.json in its data folder.
  * Each torrent downloads into downloads/<infoHash>. When a party ends, a download is kept
  * (with "always keep" on) or waits for a keep-or-delete answer, and is deleted after 7 days without one.
  */
-export class HelperStore {
+export class DownloadStore {
   private constructor(
     readonly dataDir: string,
     private data: SavedData,
   ) {}
 
-  static async open(dataDir: string): Promise<HelperStore> {
+  static async open(dataDir: string): Promise<DownloadStore> {
     await mkdir(join(dataDir, "downloads"), { recursive: true });
-    let data: SavedData = { settings: { ...DEFAULT_HELPER_SETTINGS }, downloads: [] };
+    let data: SavedData = { settings: { ...DEFAULT_SETTINGS }, downloads: [] };
     try {
-      const saved = JSON.parse(await readFile(join(dataDir, "helper.json"), "utf8")) as Partial<SavedData>;
+      const saved = JSON.parse(await readFile(join(dataDir, "backrow.json"), "utf8")) as Partial<SavedData>;
       data = {
-        settings: { ...DEFAULT_HELPER_SETTINGS, ...saved.settings },
+        settings: { ...DEFAULT_SETTINGS, ...saved.settings },
         downloads: Array.isArray(saved.downloads) ? saved.downloads : [],
       };
     } catch {
       // First run, or an unreadable file: start fresh.
     }
-    const store = new HelperStore(dataDir, data);
-    // A download still "active" means the helper stopped mid-party; that party has ended.
+    const store = new DownloadStore(dataDir, data);
+    // A download still "active" means the app stopped mid-party; that party has ended.
     for (const entry of data.downloads) if (entry.state === "active") store.end(entry, Date.now());
     await store.save();
     return store;
   }
 
-  get settings(): HelperSettings {
+  get settings(): AppSettings {
     return this.data.settings;
   }
 
@@ -54,7 +54,7 @@ export class HelperStore {
     return join(this.dataDir, "downloads", infoHash);
   }
 
-  async updateSettings(patch: Partial<HelperSettings>): Promise<HelperSettings> {
+  async updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
     this.data.settings = { ...this.data.settings, ...patch };
     await this.save();
     return this.data.settings;
@@ -139,7 +139,7 @@ export class HelperStore {
   }
 
   private async save(): Promise<void> {
-    const file = join(this.dataDir, "helper.json");
+    const file = join(this.dataDir, "backrow.json");
     await writeFile(`${file}.tmp`, JSON.stringify(this.data, null, 2));
     await rename(`${file}.tmp`, file);
   }

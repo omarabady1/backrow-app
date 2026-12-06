@@ -1,10 +1,9 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
 import parseRange from "range-parser";
 import WebTorrent, { type Torrent, type TorrentFile } from "webtorrent";
 import parseTorrent, { toMagnetURI, type ParsedTorrent } from "parse-torrent";
 import type { FileStatus, TorrentInfo } from "@backrow/shared";
-import type { HelperStore } from "./store.js";
+import type { DownloadStore } from "./store.js";
 import { HttpError } from "./errors.js";
 
 /** How long to wait for a torrent's file list from peers before giving up. */
@@ -31,7 +30,7 @@ export class TorrentEngine {
   private readonly lastUsed = new Map<string, number>();
 
   constructor(
-    private readonly store: HelperStore,
+    private readonly store: DownloadStore,
     /** Called when a party's download waits for a keep-or-delete answer. */
     private readonly onEnded: (name: string) => void,
   ) {
@@ -60,7 +59,7 @@ export class TorrentEngine {
       infoHash: torrent.infoHash,
       name: torrent.name,
       // Keep the trackers and web seeds (servers that also host the files), so friends'
-      // helpers find the torrent as quickly as the host's did.
+      // apps find the torrent as quickly as the host's did.
       magnet:
         typeof source === "string"
           ? source
@@ -84,48 +83,52 @@ export class TorrentEngine {
     };
   }
 
-  /** Serves one file with HTTP range support, for the browser's video player. */
-  async stream(req: IncomingMessage, res: ServerResponse, infoHash: string, index: number): Promise<void> {
+  /**
+   * One file with HTTP range support, for the video player and for FFmpeg. The body pulls
+   * pieces as the reader asks for them, so a slow reader slows the download of what it reads,
+   * not the rest of the torrent.
+   */
+  async stream(infoHash: string, index: number, range: string | null, method = "GET"): Promise<Response> {
     const { file } = await this.file(infoHash, index);
     const type = VIDEO_TYPES[extname(file.name).toLowerCase()] ?? "application/octet-stream";
     let start = 0;
     let end = file.length - 1;
-    const header = req.headers.range;
-    if (header) {
-      const ranges = parseRange(file.length, header);
-      if (ranges === -1) {
-        res.writeHead(416, { "content-range": `bytes */${file.length}` }).end();
-        return;
-      }
+    if (range) {
+      const ranges = parseRange(file.length, range);
+      if (ranges === -1) return new Response(null, { status: 416, headers: { "content-range": `bytes */${file.length}` } });
       if (ranges !== -2 && ranges[0]) ({ start, end } = ranges[0]);
     }
-    res.writeHead(header ? 206 : 200, {
+    const headers = {
       "content-type": type,
       "accept-ranges": "bytes",
-      "content-length": end - start + 1,
-      ...(header && { "content-range": `bytes ${start}-${end}/${file.length}` }),
-    });
-    if (req.method === "HEAD" || file.length === 0) return void res.end();
+      "content-length": String(end - start + 1),
+      ...(range && { "content-range": `bytes ${start}-${end}/${file.length}` }),
+    };
+    const status = range ? 206 : 200;
+    if (method === "HEAD" || file.length === 0) return new Response(null, { status, headers });
 
     let remaining = end - start + 1;
-    let closed = false;
-    res.on("close", () => (closed = true));
     const chunks = file[Symbol.asyncIterator]({ start, end });
-    try {
-      for await (const chunk of chunks) {
-        if (closed) break;
-        const part = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-        remaining -= part.length;
-        this.touch(infoHash);
-        if (!res.write(part)) await new Promise((resolve) => res.once("drain", resolve).once("close", resolve));
-        if (remaining <= 0) break;
-      }
-    } catch {
-      // The torrent was removed mid-stream; just end the response.
-    } finally {
-      await chunks.return?.();
-      res.end();
-    }
+    const body = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        try {
+          const next = remaining > 0 ? await chunks.next() : { done: true as const, value: undefined };
+          if (next.done) return controller.close();
+          const chunk = next.value.length > remaining ? next.value.subarray(0, remaining) : next.value;
+          remaining -= chunk.length;
+          this.touch(infoHash);
+          controller.enqueue(new Uint8Array(chunk));
+          if (remaining <= 0) controller.close();
+        } catch {
+          // The torrent was removed mid-stream; end the response.
+          controller.close();
+        }
+      },
+      cancel: async () => {
+        await chunks.return?.();
+      },
+    });
+    return new Response(body, { status, headers });
   }
 
   /** The party is over for this torrent: stop sharing it and ask what to do with the file. */
@@ -158,7 +161,7 @@ export class TorrentEngine {
 
   private async file(infoHash: string, index: number): Promise<{ torrent: Torrent; file: TorrentFile }> {
     const torrent = await this.client.get(infoHash);
-    if (!torrent) throw new HttpError(404, "That torrent isn't loaded in the helper");
+    if (!torrent) throw new HttpError(404, "That torrent isn't loaded");
     await this.whenReady(torrent);
     const file = torrent.files[index];
     if (!file) throw new HttpError(404, "No such file in that torrent");

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { isRoomCode, MAX_NAME_LENGTH, type CreateRoomResponse } from "@backrow/shared";
 import { parseInviteLink, saveHostKey, saveName, savedName } from "./identity";
+import { serverOrigin } from "./desktop";
 import { Lobby } from "./ui";
 
 export function HomePage() {
@@ -16,7 +17,7 @@ export function HomePage() {
     setCreating(true);
     setError(null);
     try {
-      const res = await fetch("/api/rooms", { method: "POST" });
+      const res = await fetch(`${serverOrigin}/api/rooms`, { method: "POST" });
       if (!res.ok) throw new Error(`Server said ${res.status}`);
       const room = (await res.json()) as CreateRoomResponse;
       saveHostKey(room.code, room.hostKey);
@@ -91,6 +92,9 @@ export function HomePage() {
           {error}
         </p>
       )}
+      <p className="or">
+        <a href="/downloads">Downloads and settings</a>
+      </p>
     </Lobby>
   );
 }

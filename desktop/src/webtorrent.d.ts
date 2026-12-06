@@ -1,4 +1,4 @@
-// The parts of WebTorrent 3 the helper uses. The package ships no types.
+// The parts of WebTorrent 3 BackRow uses. The package ships no types.
 declare module "webtorrent" {
   import type { EventEmitter } from "node:events";
 

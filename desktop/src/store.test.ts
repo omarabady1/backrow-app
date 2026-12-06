@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { PENDING_DELETE_AFTER_MS } from "@backrow/shared";
-import { HelperStore } from "./store.js";
+import { DownloadStore } from "./store.js";
 
 const HASH = "a".repeat(40);
 let dir: string;
@@ -15,7 +15,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function withFile(store: HelperStore) {
+async function withFile(store: DownloadStore) {
   await mkdir(store.downloadDir(HASH), { recursive: true });
   await writeFile(join(store.downloadDir(HASH), "film.mp4"), "data");
 }
@@ -23,14 +23,14 @@ async function withFile(store: HelperStore) {
 const exists = (path: string) => stat(path).then(() => true, () => false);
 
 it("starts with default settings and remembers changes", async () => {
-  const store = await HelperStore.open(dir);
-  expect(store.settings).toEqual({ uploadLimitKBps: 50, alwaysKeep: false, startWithWindows: false });
+  const store = await DownloadStore.open(dir);
+  expect(store.settings).toEqual({ uploadLimitKBps: 50, alwaysKeep: false });
   await store.updateSettings({ uploadLimitKBps: 100 });
-  expect((await HelperStore.open(dir)).settings.uploadLimitKBps).toBe(100);
+  expect((await DownloadStore.open(dir)).settings.uploadLimitKBps).toBe(100);
 });
 
 it("asks to keep or delete when a party ends, and deletes after 7 days without an answer", async () => {
-  const store = await HelperStore.open(dir);
+  const store = await DownloadStore.open(dir);
   await withFile(store);
   await store.markActive(HASH, "Film");
   const pending = await store.markEnded(HASH, 4, 1000);
@@ -43,7 +43,7 @@ it("asks to keep or delete when a party ends, and deletes after 7 days without a
 });
 
 it("keeps or deletes on the person's answer", async () => {
-  const store = await HelperStore.open(dir);
+  const store = await DownloadStore.open(dir);
   await withFile(store);
   await store.markActive(HASH, "Film");
   await store.markEnded(HASH, 4);
@@ -57,7 +57,7 @@ it("keeps or deletes on the person's answer", async () => {
 });
 
 it("keeps without asking when 'always keep' is on", async () => {
-  const store = await HelperStore.open(dir);
+  const store = await DownloadStore.open(dir);
   await store.updateSettings({ alwaysKeep: true });
   await store.markActive(HASH, "Film");
   expect(await store.markEnded(HASH, 4)).toBeNull();
@@ -65,15 +65,15 @@ it("keeps without asking when 'always keep' is on", async () => {
 });
 
 it("drops a torrent that never downloaded anything", async () => {
-  const store = await HelperStore.open(dir);
+  const store = await DownloadStore.open(dir);
   await store.markActive(HASH, "Film");
   expect(await store.markEnded(HASH, 0)).toBeNull();
   expect(store.downloads).toEqual([]);
 });
 
 it("treats downloads left active by a crash as ended", async () => {
-  const store = await HelperStore.open(dir);
+  const store = await DownloadStore.open(dir);
   await store.markActive(HASH, "Film");
-  const reopened = await HelperStore.open(dir);
+  const reopened = await DownloadStore.open(dir);
   expect(reopened.downloads[0]?.state).toBe("pending");
 });

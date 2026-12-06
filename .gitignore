@@ -6,4 +6,5 @@ dist/
 !.env.example
 .wrangler/
 .worktrees/
-helper/vendor/
+desktop/vendor/
+desktop/release/

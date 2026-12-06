@@ -8,6 +8,7 @@ import {
   type PlaybackState,
   type RoomSettings,
 } from "@backrow/shared";
+import { serverOrigin } from "./desktop";
 
 export interface RoomSnapshot {
   connection: "connecting" | "open" | "reconnecting";
@@ -99,8 +100,7 @@ export class RoomClient {
   }
 
   private open(): void {
-    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${protocol}//${location.host}/ws/${this.code}`);
+    const socket = new WebSocket(`${serverOrigin.replace(/^http/, "ws")}/ws/${this.code}`);
     this.socket = socket;
 
     socket.onopen = () => {

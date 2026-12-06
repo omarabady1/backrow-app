@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choosePlayMode, type MediaInfo } from "./helper.js";
+import { choosePlayMode, deepLinkPath, type MediaInfo } from "./desktop.js";
 
 const media = (video: string | null, ...audio: string[]): MediaInfo => ({
   durationSec: 100,
@@ -26,5 +26,19 @@ describe("choosePlayMode", () => {
 
   it("re-encodes old codecs", () => {
     expect(choosePlayMode("a.avi", media("mpeg4", "mp3"), true)).toEqual({ kind: "convert", video: "h264" });
+  });
+});
+
+describe("deepLinkPath", () => {
+  it("turns invite links into app paths", () => {
+    expect(deepLinkPath("backrow://r/ABC234#t=tok_en-1")).toBe("/r/ABC234#t=tok_en-1");
+    expect(deepLinkPath("backrow://r/ABC234/#t=x")).toBe("/r/ABC234#t=x");
+    expect(deepLinkPath("https://backrow.example.dev/r/ABC234#t=x")).toBe("/r/ABC234#t=x");
+  });
+
+  it("ignores anything else", () => {
+    expect(deepLinkPath("backrow://settings")).toBeNull();
+    expect(deepLinkPath("--flag")).toBeNull();
+    expect(deepLinkPath("backrow://r/ABC234#t=<script>")).toBeNull();
   });
 });

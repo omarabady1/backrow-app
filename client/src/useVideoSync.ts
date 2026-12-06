@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   DRIFT_IGNORE_SEC,
   driftCorrection,
@@ -6,6 +6,7 @@ import {
   type PlaybackState,
 } from "@backrow/shared";
 import type { RoomClient } from "./roomClient";
+import type { Player, PlayerMedia } from "./player";
 
 const TICK_MS = 500;
 /** Before playing, each player waits for this much video buffered ahead (or the whole file). */
@@ -14,27 +15,18 @@ export const READY_BUFFER_SEC = 30;
 const STALL_REPORT_MS = 2_000;
 const RESEND_TICKS = 10;
 
-/** Seconds of video buffered ahead of the playhead. */
-export function bufferedAhead(video: HTMLVideoElement): number {
-  const t = video.currentTime;
-  for (let i = 0; i < video.buffered.length; i++) {
-    if (video.buffered.start(i) <= t + 0.5 && video.buffered.end(i) >= t) return video.buffered.end(i) - t;
-  }
-  return 0;
-}
-
 /**
  * Makes the <video> follow the room: applies each new playback state, corrects drift
  * every tick, and tells the room when this player isn't ready: stalled while playing, or with
  * under READY_BUFFER_SEC buffered while paused, so the room starts only when everyone can play.
- * videoUrl is where this person's copy plays from (null while it isn't available yet).
+ * media is what this person's copy plays from (null while it isn't available yet).
  * Returns whether the browser blocked playback until the person clicks something.
  */
 export function useVideoSync(
-  videoRef: RefObject<HTMLVideoElement | null>,
+  player: Player,
   client: RoomClient,
   playback: PlaybackState | null,
-  videoUrl: string | null,
+  media: PlayerMedia | null,
 ): { autoplayBlocked: boolean; unblock: () => void } {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const playbackRef = useRef(playback);
@@ -42,16 +34,11 @@ export function useVideoSync(
   // Apply each new authoritative state.
   useEffect(() => {
     playbackRef.current = playback;
-    const video = videoRef.current;
-    if (!video || !playback) return;
-    const url = videoUrl ?? "";
-    if (video.getAttribute("src") !== url) {
-      if (url) video.src = url;
-      else video.removeAttribute("src");
-    }
-    if (!url) return;
-    apply(video, playback, client.serverNow(), setAutoplayBlocked);
-  }, [videoRef, client, playback, videoUrl]);
+    if (!playback) return;
+    player.setMedia(media);
+    if (!media) return;
+    apply(player, playback, client.serverNow(), setAutoplayBlocked);
+  }, [player, client, playback, media]);
 
   // Drift correction and stall reporting.
   useEffect(() => {
@@ -64,11 +51,11 @@ export function useVideoSync(
     };
 
     const timer = window.setInterval(() => {
-      const video = videoRef.current;
+      const video = player.video;
       const state = playbackRef.current;
       if (!video || !state?.source) return;
-      const ahead = bufferedAhead(video);
-      const toEnd = video.duration > 0 && video.currentTime + ahead >= video.duration - 0.5;
+      const ahead = player.bufferedAhead();
+      const toEnd = player.loadedToEnd();
       const stalled =
         state.status === "playing"
           ? // HAVE_FUTURE_DATA: enough to keep playing from here.
@@ -86,16 +73,15 @@ export function useVideoSync(
         if (reported) report(false);
       }
 
-      if (state.status !== "playing" || video.paused || video.seeking) return;
-      const correction = driftCorrection(
-        expectedPosition(state, client.serverNow()),
-        video.currentTime,
-      );
+      if (state.status !== "playing" || player.seeking) return;
+      // A restarted conversion loads paused; carry on playing once it's there.
+      if (video.paused) return void video.play().catch(() => undefined);
+      const correction = driftCorrection(expectedPosition(state, client.serverNow()), player.time);
       if (correction.kind === "none") video.playbackRate = 1;
       else if (correction.kind === "rate") video.playbackRate = correction.rate;
       else {
         video.playbackRate = 1;
-        video.currentTime = expectedPosition(state, client.serverNow());
+        player.seek(expectedPosition(state, client.serverNow()));
       }
     }, TICK_MS);
 
@@ -103,28 +89,29 @@ export function useVideoSync(
       window.clearInterval(timer);
       if (reported) client.send({ type: "buffering", isBuffering: false });
     };
-  }, [videoRef, client]);
+  }, [player, client]);
 
   const unblock = () => {
-    const video = videoRef.current;
     const state = playbackRef.current;
     setAutoplayBlocked(false);
-    if (video && state) apply(video, state, client.serverNow(), setAutoplayBlocked);
+    if (state) apply(player, state, client.serverNow(), setAutoplayBlocked);
   };
 
   return { autoplayBlocked, unblock };
 }
 
 function apply(
-  video: HTMLVideoElement,
+  player: Player,
   state: PlaybackState,
   serverNow: number,
   setAutoplayBlocked: (blocked: boolean) => void,
 ): void {
+  const video = player.video;
+  if (!video) return;
   const target = expectedPosition(state, serverNow);
   // While playing, small gaps are left to drift correction; when paused, everyone lands on the same frame.
   const tolerance = state.status === "playing" ? DRIFT_IGNORE_SEC : 0.01;
-  if (Math.abs(video.currentTime - target) > tolerance) video.currentTime = target;
+  if (Math.abs(player.time - target) > tolerance) player.seek(target);
   if (state.status === "playing") {
     video.playbackRate = 1;
     video.play().then(

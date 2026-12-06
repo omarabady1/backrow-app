@@ -1,5 +1,5 @@
-// Downloads the LGPL Windows build of FFmpeg (BtbN/FFmpeg-Builds) into helper/vendor/,
-// where development runs and the packaging script find it. About 180 MB to download.
+// Downloads the LGPL Windows build of FFmpeg (BtbN/FFmpeg-Builds) into desktop/vendor/,
+// where development runs and the installer build find it. About 180 MB to download.
 import { execFileSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";

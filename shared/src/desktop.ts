@@ -1,0 +1,143 @@
+// The BackRow desktop app: what its window can ask the app for (window.backrow), and the
+// app:// addresses its video player reads from.
+
+/** The room server. The desktop app talks to it from its own app:// origin. */
+export const SERVER_ORIGIN = "https://backrow.omarabady44.workers.dev";
+/** The app's window is served from here, by the app itself. */
+export const APP_ORIGIN = "app://backrow";
+/** Invite links open the app through this scheme: backrow://r/CODE#t=TOKEN. */
+export const DEEP_LINK_SCHEME = "backrow";
+/**
+ * An invite link, as https://…/r/CODE#t=TOKEN or backrow://r/CODE#t=TOKEN, as the app's own
+ * path /r/CODE#t=TOKEN. Null for anything else. (Windows may add a slash after the code.)
+ */
+export function deepLinkPath(link: string): string | null {
+  const m = /^(?:backrow:\/\/|https?:\/\/[^/]+\/)r\/([A-Z0-9]{6})\/?(#t=[A-Za-z0-9_-]+)?$/.exec(link.trim());
+  return m ? `/r/${m[1]}${m[2] ?? ""}` : null;
+}
+
+/** The installer, from the latest release of the public downloads repo. */
+export const DOWNLOAD_URL = "https://github.com/omarabady1/backrow/releases/latest/download/BackRow-Setup.exe";
+
+export interface TorrentFileInfo {
+  index: number;
+  name: string;
+  length: number;
+}
+
+export interface TorrentInfo {
+  infoHash: string;
+  name: string;
+  /** A magnet link that includes the trackers, to share with the room. */
+  magnet: string;
+  files: TorrentFileInfo[];
+}
+
+export interface FileStatus {
+  downloadBps: number;
+  uploadBps: number;
+  progress: number;
+  peers: number;
+}
+
+export type DownloadState = "active" | "pending" | "kept";
+
+/** One downloaded torrent the app knows about. */
+export interface DownloadEntry {
+  infoHash: string;
+  name: string;
+  state: DownloadState;
+  sizeBytes: number;
+  /** When the party ended (ms). */
+  endedAt: number | null;
+  /** For pending downloads: when it's deleted unless kept (ms). */
+  deleteAt: number | null;
+}
+
+export interface AppSettings {
+  /** Upload cap in KB/s. BitTorrent needs a little upload to work well, so 0 isn't allowed. */
+  uploadLimitKBps: number;
+  /** Keep every download without asking. */
+  alwaysKeep: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  uploadLimitKBps: 50,
+  alwaysKeep: false,
+};
+
+/** Unanswered keep-or-delete questions are answered "delete" after this long. */
+export const PENDING_DELETE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** What's inside a video file, read by FFmpeg. */
+export interface MediaInfo {
+  /** Null when FFmpeg couldn't tell; such files only play as they are. */
+  durationSec: number | null;
+  /** FFmpeg's codec names, such as h264, hevc, aac, eac3. */
+  video: { codec: string; profile: string | null } | null;
+  audio: { index: number; codec: string; language: string | null; isDefault: boolean }[];
+}
+
+/**
+ * window.backrow: what the app's window can ask the app to do. Every call runs in the app's
+ * main process; errors come back as rejected promises with a readable message.
+ */
+export interface BackRowApi {
+  version(): Promise<string>;
+  /** Adds a torrent (magnet link, or the bytes of a .torrent file) and lists its files. */
+  addTorrent(source: string | Uint8Array): Promise<TorrentInfo>;
+  fileStatus(infoHash: string, fileIndex: number): Promise<FileStatus>;
+  /** Reads a file's duration and codecs (waits for the start of the file to download). */
+  mediaInfo(infoHash: string, fileIndex: number): Promise<MediaInfo>;
+  /** The party is done with this torrent: stop sharing it. */
+  release(infoHash: string): Promise<void>;
+  downloads(): Promise<DownloadEntry[]>;
+  /** Keep the file, or delete it now. */
+  decide(infoHash: string, keep: boolean): Promise<DownloadEntry[]>;
+  /** Opens a download's folder in Explorer. */
+  reveal(infoHash: string): Promise<void>;
+  settings(): Promise<AppSettings>;
+  updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
+  /** Invite links opened while the app runs (backrow://…) arrive here, as app paths like /r/CODE#t=…. */
+  onOpenPath(listener: (path: string) => void): () => void;
+}
+
+/** How the player plays a file: as it is, or through the app's converter. */
+export type PlayMode = { kind: "direct" } | { kind: "convert"; video: ConvertVideo };
+
+/** copy keeps the video as it is (only the container changes); h264 re-encodes it. */
+export type ConvertVideo = "copy" | "h264";
+
+/** Audio codecs Chromium plays inside MP4 and WebM. */
+export const BROWSER_AUDIO = ["aac", "mp3", "opus", "vorbis", "flac"];
+/** Video codecs Chromium always plays. HEVC depends on the PC's graphics hardware. */
+export const BROWSER_VIDEO = ["h264", "vp8", "vp9", "av1"];
+const BROWSER_CONTAINERS = [".mp4", ".m4v", ".webm"];
+
+/**
+ * Picks how to play a file. Files in MP4 or WebM with codecs Chromium knows play as they are;
+ * anything else (MKV, AVI, AC-3 or DTS sound) goes through FFmpeg, which only re-encodes the
+ * video when it can't be decoded here.
+ */
+export function choosePlayMode(fileName: string, media: MediaInfo, canPlayHevc: boolean): PlayMode {
+  const videoOk = (codec: string) => BROWSER_VIDEO.includes(codec) || (codec === "hevc" && canPlayHevc);
+  const ext = fileName.slice(fileName.lastIndexOf(".")).toLowerCase();
+  const audio = media.audio.find((a) => a.isDefault) ?? media.audio[0];
+  const direct =
+    BROWSER_CONTAINERS.includes(ext) &&
+    (!media.video || videoOk(media.video.codec)) &&
+    (!audio || BROWSER_AUDIO.includes(audio.codec));
+  if (direct || media.durationSec === null) return { kind: "direct" };
+  return { kind: "convert", video: !media.video || videoOk(media.video.codec) ? "copy" : "h264" };
+}
+
+/** A torrent file as it downloads, with seeking. */
+export function streamUrl(infoHash: string, fileIndex: number): string {
+  return `${APP_ORIGIN}/media/stream/${infoHash}/${fileIndex}`;
+}
+
+/** The converted file (fragmented MP4) from startSec on. */
+export function convertUrl(infoHash: string, fileIndex: number, startSec: number, video: ConvertVideo): string {
+  const query = new URLSearchParams({ start: startSec.toFixed(3), video });
+  return `${APP_ORIGIN}/media/convert/${infoHash}/${fileIndex}?${query}`;
+}
