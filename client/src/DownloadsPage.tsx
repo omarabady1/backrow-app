@@ -69,7 +69,7 @@ export function DownloadsPage() {
         </div>
       ))}
       {settings && (
-        <section>
+        <section className="settings" aria-label="Settings">
           <div className="row">
             <div>
               <label htmlFor="always-keep">
