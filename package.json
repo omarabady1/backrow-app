@@ -13,13 +13,14 @@
   },
   "scripts": {
     "build": "tsc -b && npm run build -w client",
-    "typecheck": "tsc -b && tsc -p server && tsc -p client",
+    "typecheck": "tsc -b && tsc -p server && tsc -p helper && tsc -p client",
     "lint": "eslint .",
     "test": "tsc -b && vitest run",
     "dev:server": "tsc -b && npm run dev -w server",
     "dev:client": "npm run dev -w client",
-    "dev:helper": "tsc -b && node helper/dist/index.js",
-    "deploy": "npm run build && npm run deploy -w server"
+    "dev:helper": "tsc -b && npm start -w helper",
+    "deploy": "npm run build && npm run deploy -w server",
+    "package:helper": "tsc -b && npm run package -w helper"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -8,18 +8,33 @@ import {
 import type { RoomClient } from "./roomClient";
 
 const TICK_MS = 500;
+/** Before playing, each player waits for this much video buffered ahead (or the whole file). */
+export const READY_BUFFER_SEC = 30;
 /** Report buffering only after a stall lasts this long, so short hiccups don't pause the room. */
 const STALL_REPORT_MS = 2_000;
+const RESEND_TICKS = 10;
+
+/** Seconds of video buffered ahead of the playhead. */
+export function bufferedAhead(video: HTMLVideoElement): number {
+  const t = video.currentTime;
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (video.buffered.start(i) <= t + 0.5 && video.buffered.end(i) >= t) return video.buffered.end(i) - t;
+  }
+  return 0;
+}
 
 /**
  * Makes the <video> follow the room: applies each new playback state, corrects drift
- * every tick, and tells the room when this player is stuck buffering.
+ * every tick, and tells the room when this player isn't ready: stalled while playing, or with
+ * under READY_BUFFER_SEC buffered while paused, so the room starts only when everyone can play.
+ * videoUrl is where this person's copy plays from (null while it isn't available yet).
  * Returns whether the browser blocked playback until the person clicks something.
  */
 export function useVideoSync(
   videoRef: RefObject<HTMLVideoElement | null>,
   client: RoomClient,
   playback: PlaybackState | null,
+  videoUrl: string | null,
 ): { autoplayBlocked: boolean; unblock: () => void } {
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const playbackRef = useRef(playback);
@@ -29,19 +44,20 @@ export function useVideoSync(
     playbackRef.current = playback;
     const video = videoRef.current;
     if (!video || !playback) return;
-    const url = playback.source?.url ?? "";
+    const url = videoUrl ?? "";
     if (video.getAttribute("src") !== url) {
       if (url) video.src = url;
       else video.removeAttribute("src");
     }
     if (!url) return;
     apply(video, playback, client.serverNow(), setAutoplayBlocked);
-  }, [videoRef, client, playback]);
+  }, [videoRef, client, playback, videoUrl]);
 
   // Drift correction and stall reporting.
   useEffect(() => {
     let stalledSince: number | null = null;
     let reported = false;
+    let ticks = 0;
     const report = (isBuffering: boolean) => {
       reported = isBuffering;
       client.send({ type: "buffering", isBuffering });
@@ -51,13 +67,20 @@ export function useVideoSync(
       const video = videoRef.current;
       const state = playbackRef.current;
       if (!video || !state?.source) return;
-      const active = state.status === "playing" || state.status === "waiting";
-
-      // HAVE_FUTURE_DATA: enough to keep playing from here.
-      const stalled = active && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+      const ahead = bufferedAhead(video);
+      const toEnd = video.duration > 0 && video.currentTime + ahead >= video.duration - 0.5;
+      const stalled =
+        state.status === "playing"
+          ? // HAVE_FUTURE_DATA: enough to keep playing from here.
+            video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !toEnd
+          : // Stopped, paused or waiting for others: ready once enough is buffered to start.
+            ahead < READY_BUFFER_SEC && !toEnd;
+      ticks++;
       if (stalled) {
         stalledSince ??= performance.now();
-        if (!reported && performance.now() - stalledSince >= STALL_REPORT_MS) report(true);
+        // Repeat now and then, so a reconnect (which resets it on the server) doesn't lose it.
+        const due = !reported || ticks % RESEND_TICKS === 0;
+        if (due && performance.now() - stalledSince >= STALL_REPORT_MS) report(true);
       } else {
         stalledSince = null;
         if (reported) report(false);

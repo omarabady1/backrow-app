@@ -1,7 +1,7 @@
 // Messages between the web app and a room, over one WebSocket at /ws/<ROOM_CODE>.
 // The server owns one playback state per room; clients send actions and follow its broadcasts.
 
-import type { PlaybackState } from "./playback.js";
+import type { PlaybackSource, PlaybackState } from "./playback.js";
 
 export const PROTOCOL_VERSION = 2;
 
@@ -10,6 +10,8 @@ export const MAX_MESSAGE_BYTES = 16 * 1024;
 export const MAX_NAME_LENGTH = 32;
 export const MAX_CHAT_LENGTH = 500;
 export const MAX_URL_LENGTH = 2048;
+export const MAX_MAGNET_LENGTH = 8192;
+export const MAX_FILE_NAME_LENGTH = 512;
 export const MAX_MEMBERS = 8;
 
 /** Room codes: 6 characters, no look-alikes (0/O, 1/I/L). */
@@ -40,10 +42,22 @@ export type ClientMessage =
   | ControlAction
   | { type: "buffering"; isBuffering: boolean }
   | { type: "chat"; text: string }
-  | { type: "setSource"; url: string }
+  | { type: "setSource"; source: PlaybackSource; rightsConfirmed: boolean }
+  | { type: "stats"; stats: MemberStats | null }
   | { type: "setWaitForBuffering"; enabled: boolean }
   | { type: "kick"; memberId: string }
   | { type: "endRoom" };
+
+/** What each member's helper reports about their download, shown in the member list. */
+export interface MemberStats {
+  downloadBps: number;
+  uploadBps: number;
+  /** 0 to 1, for the room's file. */
+  progress: number;
+  peers: number;
+  /** Seconds of video buffered ahead of the playhead. */
+  bufferedSec: number;
+}
 
 export interface Member {
   id: string;
@@ -51,6 +65,7 @@ export interface Member {
   isHost: boolean;
   connected: boolean;
   buffering: boolean;
+  stats: MemberStats | null;
 }
 
 export interface ChatMessage {
@@ -123,6 +138,52 @@ export function isPlayableUrl(value: string): boolean {
   }
 }
 
+export function isMagnet(value: string): boolean {
+  return value.length <= MAX_MAGNET_LENGTH && value.startsWith("magnet:?");
+}
+
+function nonNegative(value: unknown): value is number {
+  return finite(value) && value >= 0;
+}
+
+function parseSource(d: unknown): PlaybackSource | null {
+  if (!isRecord(d)) return null;
+  if (d.kind === "url") {
+    return typeof d.url === "string" && isPlayableUrl(d.url) ? { kind: "url", url: d.url } : null;
+  }
+  if (d.kind === "torrent") {
+    if (typeof d.magnet !== "string" || !isMagnet(d.magnet)) return null;
+    if (typeof d.infoHash !== "string" || !/^[0-9a-f]{40}$/.test(d.infoHash)) return null;
+    if (!Number.isInteger(d.fileIndex) || (d.fileIndex as number) < 0) return null;
+    if (!Number.isSafeInteger(d.fileSize) || (d.fileSize as number) < 0) return null;
+    if (!text(d.fileName, MAX_FILE_NAME_LENGTH)) return null;
+    return {
+      kind: "torrent",
+      magnet: d.magnet,
+      infoHash: d.infoHash,
+      fileIndex: d.fileIndex as number,
+      fileName: d.fileName,
+      fileSize: d.fileSize as number,
+    };
+  }
+  return null;
+}
+
+function parseStats(d: unknown): MemberStats | null | undefined {
+  if (d === null) return null;
+  if (!isRecord(d)) return undefined;
+  const { downloadBps, uploadBps, progress, peers, bufferedSec } = d;
+  if (![downloadBps, uploadBps, peers, bufferedSec].every(nonNegative)) return undefined;
+  if (!nonNegative(progress) || progress > 1) return undefined;
+  return {
+    downloadBps: downloadBps as number,
+    uploadBps: uploadBps as number,
+    progress,
+    peers: peers as number,
+    bufferedSec: bufferedSec as number,
+  };
+}
+
 /** Parses untrusted text from a client. Returns null for anything that isn't a valid message. */
 export function parseClientMessage(raw: string): ClientMessage | null {
   let d: unknown;
@@ -159,10 +220,16 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         : null;
     case "chat":
       return text(d.text, MAX_CHAT_LENGTH) ? { type: "chat", text: d.text.trim() } : null;
-    case "setSource":
-      return typeof d.url === "string" && isPlayableUrl(d.url)
-        ? { type: "setSource", url: d.url }
+    case "setSource": {
+      const source = parseSource(d.source);
+      return source && typeof d.rightsConfirmed === "boolean"
+        ? { type: "setSource", source, rightsConfirmed: d.rightsConfirmed }
         : null;
+    }
+    case "stats": {
+      const stats = parseStats(d.stats);
+      return stats === undefined ? null : { type: "stats", stats };
+    }
     case "setWaitForBuffering":
       return typeof d.enabled === "boolean"
         ? { type: "setWaitForBuffering", enabled: d.enabled }

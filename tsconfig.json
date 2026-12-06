@@ -1,4 +1,4 @@
 {
   "files": [],
-  "references": [{ "path": "shared" }, { "path": "helper" }]
+  "references": [{ "path": "shared" }]
 }

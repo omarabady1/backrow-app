@@ -10,6 +10,11 @@ import {
 import { inviteLink, roomIdentity, saveName, savedName } from "./identity";
 import { RoomClient } from "./roomClient";
 import { useVideoSync } from "./useVideoSync";
+import { useHelper, type HelperState } from "./useHelper";
+import { useTorrentSource, type TorrentSourceState } from "./useTorrentSource";
+import { HostTools } from "./HostTools";
+import { HELPER_DOWNLOAD_URL, decide, release } from "./helperClient";
+import { formatBytes, formatSpeed } from "./format";
 
 const CLOSED_TEXT: Record<CloseReason, string> = {
   kicked: "The host removed you from this room.",
@@ -75,18 +80,26 @@ function Room({
   }, [client]);
   const room = useSyncExternalStore(client.subscribe, client.getSnapshot);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const { autoplayBlocked, unblock } = useVideoSync(videoRef, client, room.playback);
+  const playback = room.playback;
+  const source = playback?.source ?? null;
+  const { helper, retry } = useHelper(room.isHost || source?.kind === "torrent");
+  const torrent = useTorrentSource(room.closedReason ? null : source, helper, client, videoRef);
+  const videoUrl =
+    source?.kind === "url" ? source.url : torrent.status === "ready" ? torrent.url : null;
+  const { autoplayBlocked, unblock } = useVideoSync(videoRef, client, playback, videoUrl);
 
   if (room.closedReason) {
     return (
       <main>
         <p>{CLOSED_TEXT[room.closedReason]}</p>
+        {source?.kind === "torrent" && helper.status === "ready" && (
+          <KeepOrDelete infoHash={source.infoHash} name={source.fileName} />
+        )}
         <a href="/">Back to home</a>
       </main>
     );
   }
 
-  const playback = room.playback;
   const seek = (sec: number) => client.control("seek", sec);
 
   return (
@@ -99,7 +112,10 @@ function Room({
       <InviteLink code={code} token={identity.inviteToken} />
       {room.error && <p role="alert">{room.error}</p>}
 
-      {room.isHost && <HostTools client={client} waitForBuffering={room.settings.waitForBuffering} />}
+      {room.isHost && (
+        <HostTools client={client} helper={helper} waitForBuffering={room.settings.waitForBuffering} />
+      )}
+      {(room.isHost || source?.kind === "torrent") && <HelperStatus helper={helper} onRetry={retry} />}
 
       <section>
         <h2>Video</h2>
@@ -109,6 +125,7 @@ function Room({
             <button onClick={unblock}>Click to start playback</button> (your browser needs a click first)
           </p>
         )}
+        {source?.kind === "torrent" && <TorrentStatus state={torrent} fileName={source.fileName} size={source.fileSize} />}
         {playback?.source ? (
           <Controls
             videoRef={videoRef}
@@ -132,6 +149,9 @@ function Room({
               {m.isHost && " (host)"}
               {!m.connected && " (offline)"}
               {m.buffering && " (buffering)"}
+              {m.stats &&
+                ` · ${formatSpeed(m.stats.downloadBps)} down, ${Math.round(m.stats.progress * 100)}% downloaded, ` +
+                  `${m.stats.bufferedSec} s buffered, ${m.stats.peers} peers`}
               {room.isHost && m.id !== room.memberId && (
                 <>
                   {" "}
@@ -168,40 +188,6 @@ function InviteLink({ code, token }: { code: string; token: string }) {
         {copied ? "Copied" : "Copy"}
       </button>
     </p>
-  );
-}
-
-function HostTools({ client, waitForBuffering }: { client: RoomClient; waitForBuffering: boolean }) {
-  const [url, setUrl] = useState("");
-  function load(event: FormEvent) {
-    event.preventDefault();
-    if (url.trim()) client.send({ type: "setSource", url: url.trim() });
-  }
-  return (
-    <section>
-      <h2>Host</h2>
-      <form onSubmit={load}>
-        <label>
-          Video URL (MP4 or WebM) <input value={url} size={50} onChange={(e) => setUrl(e.target.value)} />
-        </label>{" "}
-        <button type="submit">Load for everyone</button>
-      </form>
-      <label>
-        <input
-          type="checkbox"
-          checked={waitForBuffering}
-          onChange={(e) => client.send({ type: "setWaitForBuffering", enabled: e.target.checked })}
-        />{" "}
-        Pause everyone while someone is buffering
-      </label>{" "}
-      <button
-        onClick={() => {
-          if (confirm("End the room for everyone?")) client.send({ type: "endRoom" });
-        }}
-      >
-        End room
-      </button>
-    </section>
   );
 }
 
@@ -249,12 +235,13 @@ function Controls({
         step={1}
         value={dragging ?? time.current}
         onChange={(e) => setDragging(Number(e.target.value))}
-        onPointerUp={() => {
-          if (dragging !== null) onSeek(dragging);
+        // Seek once the person lets go (mouse, touch or keyboard), not on every step of a drag.
+        onPointerUp={(e) => {
+          onSeek(Number(e.currentTarget.value));
           setDragging(null);
         }}
-        onKeyUp={() => {
-          if (dragging !== null) onSeek(dragging);
+        onKeyUp={(e) => {
+          onSeek(Number(e.currentTarget.value));
           setDragging(null);
         }}
         aria-label="Seek"
@@ -346,5 +333,56 @@ function Chat({
         <button type="submit">Send</button>
       </form>
     </section>
+  );
+}
+
+function HelperStatus({ helper, onRetry }: { helper: HelperState; onRetry: () => void }) {
+  if (helper.status === "ready") return <p>WatchParty Helper {helper.version} is running.</p>;
+  if (helper.status === "checking") return <p>Looking for the WatchParty Helper on this PC…</p>;
+  return (
+    <section>
+      <h2>WatchParty Helper needed</h2>
+      <p>Torrents play through a small helper app on your PC. It downloads your own copy while you watch.</p>
+      <ol>
+        <li>
+          <a href={HELPER_DOWNLOAD_URL} target="_blank" rel="noreferrer">
+            Download WatchParty Helper
+          </a>{" "}
+          (Windows may warn that it's unrecognised: choose More info, then Run anyway).
+        </li>
+        <li>Run it. It sits in the system tray, near the clock.</li>
+        <li>If your browser asks to let this site access apps on your device, choose Allow.</li>
+      </ol>
+      <button onClick={onRetry}>Check again</button>
+    </section>
+  );
+}
+
+function TorrentStatus({ state, fileName, size }: { state: TorrentSourceState; fileName: string; size: number }) {
+  const what = `${fileName} (${formatBytes(size)}, downloaded once to your PC)`;
+  if (state.status === "preparing") return <p>Connecting to the torrent: {what}…</p>;
+  if (state.status === "error") return <p role="alert">Couldn't start the torrent: {state.error}</p>;
+  if (state.status === "ready") return <p>Playing {what}</p>;
+  return null;
+}
+
+/** After the room closes: keep this PC's copy, or delete it now. */
+function KeepOrDelete({ infoHash, name }: { infoHash: string; name: string }) {
+  const [done, setDone] = useState<string | null>(null);
+  async function choose(keep: boolean) {
+    try {
+      await release(infoHash).catch(() => undefined);
+      await decide(infoHash, keep);
+      setDone(keep ? "Kept. Find it from the helper's tray icon." : "Deleted.");
+    } catch (e) {
+      setDone(e instanceof Error ? e.message : String(e));
+    }
+  }
+  if (done) return <p>{done}</p>;
+  return (
+    <p>
+      Keep your copy of {name}? <button onClick={() => void choose(true)}>Keep</button>{" "}
+      <button onClick={() => void choose(false)}>Delete</button> (if you don't choose, it's deleted in 7 days)
+    </p>
   );
 }

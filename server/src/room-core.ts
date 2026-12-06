@@ -89,6 +89,11 @@ export class RoomCore {
       source: null,
       lastAction: null,
     };
+    // Rooms saved before torrents existed stored { url } without a kind.
+    const source = this.playback.source as (PlaybackState["source"] & { kind?: string }) | null;
+    if (source && !source.kind) {
+      this.playback = { ...this.playback, source: { kind: "url", url: (source as { url: string }).url } };
+    }
     this.settings = saved?.state?.settings ?? this.settings;
     this.chat = saved?.chat.slice(-CHAT_HISTORY_LIMIT) ?? [];
     this.nextChatId = (this.chat.at(-1)?.id ?? 0) + 1;
@@ -159,7 +164,14 @@ export class RoomCore {
       entry.member = { ...entry.member, name: join.name, isHost, connected: true, buffering: false };
     } else {
       entry = {
-        member: { id: join.memberId, name: join.name, isHost, connected: true, buffering: false },
+        member: {
+          id: join.memberId,
+          name: join.name,
+          isHost,
+          connected: true,
+          buffering: false,
+          stats: null,
+        },
         connection,
         graceTimer: null,
       };
@@ -194,10 +206,22 @@ export class RoomCore {
         return this.addChat(member, message.text);
       case "setSource":
         if (!this.requireHost(member)) return;
-        return this.setPlayback(
-          { status: "idle", positionSec: 0, source: { url: message.url } },
+        // The app never finds sources itself; the host must confirm a torrent is theirs to share.
+        if (message.source.kind === "torrent" && !message.rightsConfirmed) {
+          return this.sendTo(member.id, {
+            type: "error",
+            message: "Confirm you have the rights to share and watch this first",
+          });
+        }
+        for (const entry of this.members.values()) entry.member.stats = null;
+        this.setPlayback(
+          { status: "idle", positionSec: 0, source: message.source },
           { kind: "source", member },
         );
+        return this.broadcastMembers();
+      case "stats":
+        member.stats = message.stats;
+        return this.broadcastMembers();
       case "setWaitForBuffering":
         if (!this.requireHost(member)) return;
         this.settings = { waitForBuffering: message.enabled };

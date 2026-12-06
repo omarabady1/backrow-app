@@ -12,6 +12,18 @@ export interface LastAction {
   positionSec: number;
 }
 
+/** What the room is watching: a direct video URL, or one file inside a torrent. */
+export type PlaybackSource =
+  | { kind: "url"; url: string }
+  | {
+      kind: "torrent";
+      magnet: string;
+      infoHash: string;
+      fileIndex: number;
+      fileName: string;
+      fileSize: number;
+    };
+
 export interface PlaybackState {
   /** idle: stopped, back in the lobby. waiting: paused for everyone while someone buffers. */
   status: PlaybackStatus;
@@ -21,7 +33,7 @@ export interface PlaybackState {
   updatedAt: number;
   /** Bumped on every change, so stale actions can be recognised. */
   version: number;
-  source: { url: string } | null;
+  source: PlaybackSource | null;
   lastAction: LastAction | null;
 }
 

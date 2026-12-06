@@ -73,7 +73,7 @@ function playback(connection: FakeConnection) {
 function roomWithVideo() {
   const host = join("host_member", "Omar", true);
   const friend = join("friend_member", "Sara");
-  send(host, { type: "setSource", url: URL_A });
+  send(host, { type: "setSource", source: { kind: "url", url: URL_A }, rightsConfirmed: false });
   return { host, friend };
 }
 
@@ -146,6 +146,30 @@ describe("playback", () => {
     expect(playback(friend)).toMatchObject({ status: "idle", positionSec: 0, source: { url: URL_A } });
   });
 
+  it("needs the rights confirmation for a torrent", () => {
+    const host = join("host_member", "Omar", true);
+    const source = {
+      kind: "torrent" as const,
+      magnet: "magnet:?xt=urn:btih:" + "a".repeat(40),
+      infoHash: "a".repeat(40),
+      fileIndex: 0,
+      fileName: "Film.mp4",
+      fileSize: 1000,
+    };
+    send(host, { type: "setSource", source, rightsConfirmed: false });
+    expect(host.last("error")?.message).toMatch(/rights/);
+    expect(playback(host)!.source).toBeNull();
+    send(host, { type: "setSource", source, rightsConfirmed: true });
+    expect(playback(host)!.source).toEqual(source);
+  });
+
+  it("shares each member's download stats", () => {
+    const { host, friend } = roomWithVideo();
+    const stats = { downloadBps: 2e6, uploadBps: 4e4, progress: 0.1, peers: 9, bufferedSec: 12 };
+    send(friend, { type: "stats", stats });
+    expect(host.last("members")?.members.find((m) => m.name === "Sara")?.stats).toEqual(stats);
+  });
+
   it("drops a stale action that lands right after another change", () => {
     const { host, friend } = roomWithVideo();
     now += 10_000;
@@ -174,9 +198,13 @@ describe("playback", () => {
 
   it("only lets the host change the video", () => {
     const { friend } = roomWithVideo();
-    send(friend, { type: "setSource", url: "https://example.com/other.mp4" });
+    send(friend, {
+      type: "setSource",
+      source: { kind: "url", url: "https://example.com/other.mp4" },
+      rightsConfirmed: false,
+    });
     expect(friend.last("error")?.message).toMatch(/host/);
-    expect(playback(friend)!.source).toEqual({ url: URL_A });
+    expect(playback(friend)!.source).toEqual({ kind: "url", url: URL_A });
   });
 });
 
@@ -297,6 +325,15 @@ describe("host powers", () => {
 });
 
 describe("restarts", () => {
+  it("reads rooms saved before sources had a kind", () => {
+    const old = {
+      playback: { status: "paused", positionSec: 5, updatedAt: now, version: 3, source: { url: URL_A }, lastAction: null },
+      settings: { waitForBuffering: true },
+    } as unknown as Parameters<RoomHooks["save"]>[0];
+    room = new RoomCore(secrets, hooks, () => now, { state: old, chat: [] });
+    expect(join("host_member", "Omar", true).last("joined")?.playback.source).toEqual({ kind: "url", url: URL_A });
+  });
+
   it("saves playback and chat, and picks up where it left off", () => {
     const { host, friend } = roomWithVideo();
     send(host, { type: "play", positionSec: 30, baseVersion: playback(host)!.version });
@@ -308,7 +345,7 @@ describe("restarts", () => {
     room = new RoomCore(secrets, hooks, () => now, { state: saved, chat });
     const back = join("friend_member", "Sara");
     const joined = back.last("joined")!;
-    expect(joined.playback).toMatchObject({ status: "playing", source: { url: URL_A } });
+    expect(joined.playback).toMatchObject({ status: "playing", source: { kind: "url", url: URL_A } });
     expect(joined.chat.map((m) => m.text)).toEqual(["still here"]);
     send(back, { type: "chat", text: "again" });
     expect(back.last("chat")?.message.id).toBe(2);
