@@ -1,0 +1,34 @@
+{
+  "name": "watchparty",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "helper",
+    "client"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -b && npm run build -w client",
+    "typecheck": "tsc -b && tsc -p client --noEmit",
+    "lint": "eslint .",
+    "test": "tsc -b && vitest run",
+    "start": "node server/dist/index.js",
+    "dev:server": "tsc -b && node --watch server/dist/index.js",
+    "dev:client": "npm run dev -w client",
+    "dev:helper": "tsc -b && node helper/dist/index.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}
