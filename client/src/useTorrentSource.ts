@@ -16,7 +16,8 @@ const STATS_INTERVAL_MS = 2000;
 export type TorrentSourceState =
   | { status: "none" }
   | { status: "preparing" }
-  | { status: "ready"; media: PlayerMedia }
+  /** info is null when FFmpeg couldn't read the file (it then plays as it is). */
+  | { status: "ready"; media: PlayerMedia; info: MediaInfo | null }
   | { status: "error"; error: string };
 
 /**
@@ -42,9 +43,9 @@ export function useTorrentSource(source: PlaybackSource | null, client: RoomClie
 
     (async () => {
       await api.addTorrent(magnet);
-      const media = await playMedia(infoHash, fileIndex, fileName);
+      const { media, info } = await playMedia(infoHash, fileIndex, fileName);
       if (cancelled) return;
-      setState({ status: "ready", media });
+      setState({ status: "ready", media, info });
       statsTimer = window.setInterval(() => {
         api.fileStatus(infoHash, fileIndex).then(
           (s) => client.send({ type: "stats", stats: { ...s, bufferedSec: Math.round(player.bufferedAhead()) } }),
@@ -70,22 +71,30 @@ export function useTorrentSource(source: PlaybackSource | null, client: RoomClie
 }
 
 /** How this PC plays the file: straight from the torrent, or through the converter. */
-async function playMedia(infoHash: string, fileIndex: number, fileName: string): Promise<PlayerMedia> {
+async function playMedia(
+  infoHash: string,
+  fileIndex: number,
+  fileName: string,
+): Promise<{ media: PlayerMedia; info: MediaInfo | null }> {
+  const direct: PlayerMedia = { kind: "direct", url: streamUrl(infoHash, fileIndex) };
   let info: MediaInfo;
   try {
     info = await backrow!.mediaInfo(infoHash, fileIndex);
   } catch {
     // No converter, or FFmpeg couldn't read it: try playing it as it is.
-    return { kind: "direct", url: streamUrl(infoHash, fileIndex) };
+    return { media: direct, info: null };
   }
   const mode = choosePlayMode(fileName, info, canPlayHevc(info));
-  if (mode.kind === "direct" || info.durationSec === null) return { kind: "direct", url: streamUrl(infoHash, fileIndex) };
+  if (mode.kind === "direct" || info.durationSec === null) return { media: direct, info };
   return {
-    kind: "convert",
-    key: `${infoHash}/${fileIndex}`,
-    url: (start) => convertUrl(infoHash, fileIndex, start, mode.video),
-    type: mediaSourceType(info, mode.video),
-    durationSec: info.durationSec,
+    media: {
+      kind: "convert",
+      key: `${infoHash}/${fileIndex}`,
+      url: (start) => convertUrl(infoHash, fileIndex, start, mode.video),
+      type: mediaSourceType(info, mode.video),
+      durationSec: info.durationSec,
+    },
+    info,
   };
 }
 

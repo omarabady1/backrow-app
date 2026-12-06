@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import type { ConvertVideo, MediaInfo } from "@backrow/shared";
+import { TEXT_SUBTITLE_CODECS, type ConvertVideo, type MediaInfo, type SubtitleStream } from "@backrow/shared";
 import { HttpError } from "./errors.js";
 
 /** Reading a file's header can wait on the torrent, but not forever. */
@@ -176,23 +176,42 @@ export function parseMediaInfo(text: string): MediaInfo | null {
     durationSec: d ? Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]) : null,
     video: null,
     audio: [],
+    subtitles: [],
   };
   // e.g. "Stream #0:1[0x2](eng): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)"
-  const stream = /^\s*Stream #0:(\d+)(?:\[[^\]]*\])?(?:\(([^)]*)\))?: (Video|Audio): (\w+)(?: \(([^)]*)\))?(.*)$/gm;
-  for (const m of text.matchAll(stream)) {
+  const stream = /^\s*Stream #0:(\d+)(?:\[[^\]]*\])?(?:\(([^)]*)\))?: (Video|Audio|Subtitle): (\w+)(?: \(([^)]*)\))?(.*)$/;
+  // A stream's own name sits in the metadata under it: "      title           : English SDH".
+  const title = /^\s{6,}title\s*: (.+)$/;
+  let subtitle: SubtitleStream | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const m = stream.exec(line);
+    if (!m) {
+      const t = title.exec(line);
+      if (t && subtitle) subtitle.title = t[1]!.trim();
+      else if (/^\s*(Stream|Input|Output) /.test(line)) subtitle = null;
+      continue;
+    }
+    subtitle = null;
     const [, index, language, type, codec, profile, rest] = m;
+    const lang = language && language !== "und" ? language : null;
     if (type === "Video") {
       // Cover art inside audio and some MKV files shows up as a one-picture video stream.
       if (info.video || rest!.includes("(attached pic)")) continue;
       // The brackets hold a profile ("Main 10") or, without one, a tag ("hvc1 / 0x31637668").
       info.video = { codec: codec!, profile: profile && !profile.includes(" / 0x") ? profile : null };
+    } else if (type === "Audio") {
+      info.audio.push({ index: Number(index), codec: codec!, language: lang, isDefault: line.includes("(default)") });
     } else {
-      info.audio.push({
+      subtitle = {
         index: Number(index),
         codec: codec!,
-        language: language && language !== "und" ? language : null,
-        isDefault: rest!.includes("(default)"),
-      });
+        language: lang,
+        title: null,
+        isDefault: line.includes("(default)"),
+        isForced: line.includes("(forced)"),
+        isText: TEXT_SUBTITLE_CODECS.includes(codec!),
+      };
+      info.subtitles.push(subtitle);
     }
   }
   return info;

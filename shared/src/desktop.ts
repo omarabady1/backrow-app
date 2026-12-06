@@ -76,6 +76,47 @@ export interface MediaInfo {
   /** FFmpeg's codec names, such as h264, hevc, aac, eac3. */
   video: { codec: string; profile: string | null } | null;
   audio: { index: number; codec: string; language: string | null; isDefault: boolean }[];
+  /** Subtitle tracks inside the file. */
+  subtitles: SubtitleStream[];
+}
+
+/** A subtitle track inside a video file. */
+export interface SubtitleStream {
+  /** FFmpeg's stream number. */
+  index: number;
+  codec: string;
+  language: string | null;
+  /** The track's own name, such as "English SDH" or "Forced". */
+  title: string | null;
+  isDefault: boolean;
+  isForced: boolean;
+  /** Text tracks can be shown; picture tracks (Blu-ray PGS, DVD) can't. */
+  isText: boolean;
+}
+
+/** Subtitle codecs that are text, which FFmpeg turns into SRT. */
+export const TEXT_SUBTITLE_CODECS = ["subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "subviewer", "microdvd", "sami"];
+
+/** An embedded track's text so far. It grows while the file downloads; complete once read to the end. */
+export interface SubtitleText {
+  text: string;
+  complete: boolean;
+}
+
+/** The languages subtitle search looks for. */
+export type SubtitleLanguage = "ar" | "en";
+
+/** One subtitle file found online for the playing movie. */
+export interface SubtitleResult {
+  /** The file's id at the subtitle site, for downloadSubtitle(). */
+  id: string;
+  language: SubtitleLanguage;
+  /** The release it was timed for, such as "Dune.Part.Two.2024.1080p.WEB-DL". */
+  release: string;
+  downloads: number;
+  hearingImpaired: boolean;
+  /** Timed for this exact file (matched by its fingerprint), so it fits without adjusting. */
+  matchesFile: boolean;
 }
 
 /**
@@ -98,6 +139,15 @@ export interface BackRowApi {
   reveal(infoHash: string): Promise<void>;
   settings(): Promise<AppSettings>;
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
+  /**
+   * A subtitle track inside a torrent file, as SRT. The app reads every text track as the file
+   * downloads, so ask again until it's complete.
+   */
+  embeddedSubtitle(infoHash: string, fileIndex: number, stream: number): Promise<SubtitleText>;
+  /** Searches online for Arabic and English subtitles; a torrent file is also matched by its fingerprint. */
+  searchSubtitles(fileName: string, file: { infoHash: string; fileIndex: number } | null): Promise<SubtitleResult[]>;
+  /** One search result's subtitles, as SRT or WebVTT text. Each download counts against a daily allowance. */
+  downloadSubtitle(id: string): Promise<string>;
   /** Invite links opened while the app runs (backrow://…) arrive here, as app paths like /r/CODE#t=…. */
   onOpenPath(listener: (path: string) => void): () => void;
 }

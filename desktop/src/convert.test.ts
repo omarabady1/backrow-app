@@ -9,6 +9,10 @@ const MKV = `Input #0, matroska,webm, from 'http://127.0.0.1:47800/stream/x/0?to
   Stream #0:1(eng): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s
   Stream #0:2(jpn): Audio: aac (LC), 48000 Hz, stereo, fltp (default)
   Stream #0:3(eng): Subtitle: subrip
+      Metadata:
+        title           : English SDH
+  Stream #0:5(ara): Subtitle: subrip (default) (forced)
+  Stream #0:6(eng): Subtitle: hdmv_pgs_subtitle, 1920x1080
   Stream #0:4: Video: mjpeg (Baseline), yuvj420p(pc), 600x882, 90k tbr, 90k tbn (attached pic)
 At least one output file must be specified`;
 
@@ -26,6 +30,11 @@ describe("parseMediaInfo", () => {
         { index: 1, codec: "eac3", language: "eng", isDefault: false },
         { index: 2, codec: "aac", language: "jpn", isDefault: true },
       ],
+      subtitles: [
+        { index: 3, codec: "subrip", language: "eng", title: "English SDH", isDefault: false, isForced: false, isText: true },
+        { index: 5, codec: "subrip", language: "ara", title: null, isDefault: true, isForced: true, isText: true },
+        { index: 6, codec: "hdmv_pgs_subtitle", language: "eng", title: null, isDefault: false, isForced: false, isText: false },
+      ],
     });
   });
 
@@ -34,6 +43,7 @@ describe("parseMediaInfo", () => {
       durationSec: 596.47,
       video: { codec: "h264", profile: "High" },
       audio: [{ index: 1, codec: "aac", language: null, isDefault: true }],
+      subtitles: [],
     });
   });
 

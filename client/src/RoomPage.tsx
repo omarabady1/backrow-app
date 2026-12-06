@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   MAX_CHAT_LENGTH,
   MAX_NAME_LENGTH,
@@ -19,6 +19,21 @@ import { backrow } from "./desktop";
 import { Player, type PlayerMedia } from "./player";
 import { formatBytes, formatSpeed } from "./format";
 import { Avatar, Icon, Lobby, Mark, nameColor } from "./ui";
+import { isSound, isSubtitleSize, useMovieSubtitles, useStored, type Sound, type SubtitleChoice, type SubtitleSize } from "./prefs";
+import {
+  SubtitleLayer,
+  SubtitleMenu,
+  choiceLabel,
+  formatOffset,
+  useSubtitleSearch,
+  useSubtitleTrack,
+  type SubtitleTarget,
+} from "./subtitles";
+
+/** The skip buttons and arrow keys jump this far, for everyone. */
+const SKIP_SEC = 10;
+const VOLUME_STEP = 0.05;
+const OFFSET_STEP_SEC = 0.5;
 
 const CLOSED: Record<CloseReason, { title: string; text: string }> = {
   ended: { title: "That's a wrap", text: "The host ended the party. Thanks for watching from the back row." },
@@ -133,6 +148,129 @@ function Room({
   );
   const { autoplayBlocked, unblock } = useVideoSync(player, client, playback, media);
 
+  // This person's own sound and subtitles; none of it reaches the room.
+  const [sound, setSound] = useStored<Sound>("backrow.sound", { volume: 1, muted: false }, isSound);
+  const [subtitleSize, setSubtitleSize] = useStored<SubtitleSize>("backrow.subtitleSize", "medium", isSubtitleSize);
+  const target = useMemo<SubtitleTarget | null>(() => {
+    if (!source) return null;
+    if (source.kind === "url") return { key: source.url, fileName: sourceTitle(source)!.name, file: null, embedded: [] };
+    return {
+      key: `${source.infoHash}/${source.fileIndex}`,
+      fileName: source.fileName,
+      file: { infoHash: source.infoHash, fileIndex: source.fileIndex },
+      embedded: torrent.status === "ready" ? (torrent.info?.subtitles ?? []) : [],
+    };
+  }, [source, torrent]);
+  const [subs, updateSubs] = useMovieSubtitles(target?.key ?? null);
+  const track = useSubtitleTrack(target, subs.choice);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const search = useSubtitleSearch(target, menuOpen);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const [hud, setHud] = useState<{ text: string; id: number } | null>(null);
+  const flash = (text: string) => setHud((h) => ({ text, id: (h?.id ?? 0) + 1 }));
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.volume = sound.volume;
+    video.muted = sound.muted;
+  }, [sound]);
+
+  const status = playback?.status ?? "idle";
+  const playing = status === "playing" || status === "waiting";
+  const enabled = Boolean(source) && !room.closedReason;
+  const togglePlay = () => client.control(playing ? "pause" : "play", player.time);
+  const skip = (by: number) => {
+    const to = player.time + by;
+    client.control("seek", Math.max(0, player.duration ? Math.min(player.duration, to) : to));
+  };
+  const changeVolume = (volume: number) => {
+    const v = Math.round(Math.min(1, Math.max(0, volume)) * 100) / 100;
+    setSound({ volume: v, muted: v === 0 });
+    return v;
+  };
+  const toggleMute = () => setSound((s) => ({ volume: s.volume || 0.5, muted: !s.muted }));
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void playerRef.current?.requestFullscreen();
+  };
+  const choose = (choice: SubtitleChoice) =>
+    updateSubs((prev) => ({ choice, last: choice.kind === "off" ? (prev.choice.kind === "off" ? prev.last : prev.choice) : choice }));
+  const shiftSubtitles = (offsetSec: number) => {
+    const rounded = Math.round(offsetSec * 10) / 10;
+    updateSubs(() => ({ offsetSec: rounded }));
+    return rounded;
+  };
+
+  // Keyboard shortcuts, while nobody is typing and no dialog is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+      const el = e.target as HTMLElement;
+      if (el instanceof HTMLTextAreaElement || el.isContentEditable) return;
+      const onRange = el instanceof HTMLInputElement && el.type === "range";
+      if (el instanceof HTMLInputElement && !onRange) return;
+      const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+      if (onRange && arrows.includes(e.code)) return;
+      const act = (fn: () => void) => {
+        e.preventDefault();
+        fn();
+      };
+      switch (e.code) {
+        case "Space":
+        case "KeyK":
+          if (enabled) act(togglePlay);
+          break;
+        case "ArrowLeft":
+        case "KeyJ":
+          if (enabled) act(() => skip(-SKIP_SEC));
+          break;
+        case "ArrowRight":
+        case "KeyL":
+          if (enabled) act(() => skip(SKIP_SEC));
+          break;
+        case "ArrowUp":
+        case "ArrowDown":
+          act(() => {
+            const v = changeVolume((sound.muted ? 0 : sound.volume) + (e.code === "ArrowUp" ? VOLUME_STEP : -VOLUME_STEP));
+            flash(v === 0 ? "Muted" : `Volume ${Math.round(v * 100)}%`);
+          });
+          break;
+        case "KeyM":
+          act(() => {
+            toggleMute();
+            flash(sound.muted ? `Volume ${Math.round((sound.volume || 0.5) * 100)}%` : "Muted");
+          });
+          break;
+        case "KeyF":
+          act(toggleFullscreen);
+          break;
+        case "KeyC":
+          if (!target) break;
+          act(() => {
+            if (subs.choice.kind !== "off") {
+              choose({ kind: "off" });
+              flash("Subtitles off");
+            } else if (subs.last) {
+              choose(subs.last);
+              flash(`Subtitles: ${choiceLabel(subs.last, target.embedded)}`);
+            } else setMenuOpen(true);
+          });
+          break;
+        case "BracketLeft":
+        case "BracketRight":
+          if (subs.choice.kind === "off") break;
+          act(() => {
+            const sec = shiftSubtitles(subs.offsetSec + (e.code === "BracketRight" ? OFFSET_STEP_SEC : -OFFSET_STEP_SEC));
+            flash(`Subtitles ${formatOffset(sec).toLowerCase()}`);
+          });
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   if (room.closedReason) {
     const closed = CLOSED[room.closedReason];
     return (
@@ -184,6 +322,7 @@ function Room({
         <section className="player" ref={playerRef} aria-label="Player">
           <div className="screen">
             <video ref={videoRef} playsInline preload="auto" />
+            <SubtitleLayer player={player} track={track} offsetSec={subs.offsetSec} size={subtitleSize} />
             <ScreenOverlay
               isHost={room.isHost}
               source={source}
@@ -193,15 +332,37 @@ function Room({
               openHost={openHost}
             />
             <Toast action={playback?.lastAction ?? null} version={playback?.version ?? 0} />
+            {hud && <Hud key={hud.id} text={hud.text} />}
           </div>
+          {menuOpen && (
+            <SubtitleMenu
+              target={target}
+              subs={subs}
+              track={track}
+              search={search}
+              size={subtitleSize}
+              onChoose={choose}
+              onOffset={shiftSubtitles}
+              onSize={setSubtitleSize}
+              onClose={closeMenu}
+            />
+          )}
           <Controls
             player={player}
-            playerRef={playerRef}
-            client={client}
-            status={playback?.status ?? "idle"}
-            enabled={Boolean(source)}
+            status={status}
+            enabled={enabled}
             chat={room.chat}
             onSeek={seek}
+            onTogglePlay={togglePlay}
+            onSkip={skip}
+            onStop={() => client.control("stop")}
+            sound={sound}
+            onVolume={changeVolume}
+            onToggleMute={toggleMute}
+            subtitlesOn={subs.choice.kind !== "off"}
+            menuOpen={menuOpen}
+            onToggleMenu={() => setMenuOpen((open) => !open)}
+            onFullscreen={toggleFullscreen}
             title={sourceTitle(source)}
           />
         </section>
@@ -353,21 +514,37 @@ function ScreenOverlay({
 
 function Controls({
   player,
-  playerRef,
-  client,
   status,
   enabled,
   chat,
   onSeek,
+  onTogglePlay,
+  onSkip,
+  onStop,
+  sound,
+  onVolume,
+  onToggleMute,
+  subtitlesOn,
+  menuOpen,
+  onToggleMenu,
+  onFullscreen,
   title,
 }: {
   player: Player;
-  playerRef: RefObject<HTMLElement | null>;
-  client: RoomClient;
   status: string;
   enabled: boolean;
   chat: ChatMessage[];
   onSeek: (sec: number) => void;
+  onTogglePlay: () => void;
+  onSkip: (by: number) => void;
+  onStop: () => void;
+  sound: Sound;
+  onVolume: (volume: number) => void;
+  onToggleMute: () => void;
+  subtitlesOn: boolean;
+  menuOpen: boolean;
+  onToggleMenu: () => void;
+  onFullscreen: () => void;
   title: { name: string; meta: string } | null;
 }) {
   const [time, setTime] = useState({ current: 0, duration: 0 });
@@ -384,7 +561,6 @@ function Controls({
     };
   }, [player]);
 
-  const current = () => player.time;
   const playing = status === "playing" || status === "waiting";
   const shown = dragging ?? time.current;
   const pct = time.duration ? Math.min(100, (shown / time.duration) * 100) : 0;
@@ -423,19 +599,33 @@ function Controls({
           className="play"
           disabled={!enabled}
           aria-label={playing ? "Pause for everyone" : "Play for everyone"}
-          onClick={() => client.control(playing ? "pause" : "play", current())}
+          title={`${playing ? "Pause" : "Play"} for everyone (Space)`}
+          onClick={onTogglePlay}
         >
           {playing ? Icon.pause : Icon.play}
         </button>
-        <button className="icon-btn skip" disabled={!enabled} aria-label="Back 10 seconds" onClick={() => onSeek(Math.max(0, current() - 10))}>
+        <button
+          className="icon-btn skip"
+          disabled={!enabled}
+          aria-label={`Back ${SKIP_SEC} seconds for everyone`}
+          title={`Back ${SKIP_SEC} s for everyone (←)`}
+          onClick={() => onSkip(-SKIP_SEC)}
+        >
           {Icon.back}
         </button>
-        <button className="icon-btn skip" disabled={!enabled} aria-label="Forward 10 seconds" onClick={() => onSeek(current() + 10)}>
+        <button
+          className="icon-btn skip"
+          disabled={!enabled}
+          aria-label={`Forward ${SKIP_SEC} seconds for everyone`}
+          title={`Forward ${SKIP_SEC} s for everyone (→)`}
+          onClick={() => onSkip(SKIP_SEC)}
+        >
           {Icon.forward}
         </button>
-        <button className="icon-btn" disabled={!enabled} aria-label="Stop for everyone" onClick={() => client.control("stop")}>
+        <button className="icon-btn" disabled={!enabled} aria-label="Stop for everyone" title="Stop for everyone" onClick={onStop}>
           {Icon.stop}
         </button>
+        <Volume sound={sound} onVolume={onVolume} onToggleMute={onToggleMute} />
         <span className="time num">
           <b>{formatTime(shown)}</b> / {formatTime(time.duration)}
         </span>
@@ -451,12 +641,69 @@ function Controls({
             "Nothing loaded yet"
           )}
         </p>
-        <button className="icon-btn" aria-label="Fullscreen" onClick={() => void playerRef.current?.requestFullscreen()}>
+        <button
+          className={`icon-btn cc ${subtitlesOn ? "on" : ""}`}
+          data-subtitle-toggle
+          disabled={!enabled}
+          aria-label="Subtitles"
+          aria-expanded={menuOpen}
+          aria-haspopup="dialog"
+          title="Subtitles (C)"
+          onClick={onToggleMenu}
+        >
+          {Icon.subtitles}
+        </button>
+        <button className="icon-btn" aria-label="Fullscreen" title="Fullscreen (F)" onClick={onFullscreen}>
           {Icon.fullscreen}
         </button>
       </div>
     </div>
   );
+}
+
+/** This person's own volume: a mute button and a slider. */
+function Volume({ sound, onVolume, onToggleMute }: { sound: Sound; onVolume: (v: number) => void; onToggleMute: () => void }) {
+  const level = sound.muted ? 0 : sound.volume;
+  return (
+    <div className="volume">
+      <button
+        className="icon-btn"
+        aria-label={sound.muted ? "Unmute" : "Mute"}
+        title={`${sound.muted ? "Unmute" : "Mute"} (M)`}
+        onClick={onToggleMute}
+      >
+        {level === 0 ? Icon.muted : level < 0.5 ? Icon.volumeLow : Icon.volume}
+      </button>
+      <div className="vol-track">
+        <div className="rail" />
+        <div className="fill" style={{ width: `${level * 100}%` }} />
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          value={level}
+          onChange={(e) => onVolume(Number(e.target.value))}
+          aria-label="Volume, just for you"
+          aria-valuetext={`${Math.round(level * 100)}%`}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A short note on the picture after a shortcut that only changes this person's player. */
+function Hud({ text }: { text: string }) {
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShown(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return shown ? (
+    <p className="hud num" role="status">
+      {text}
+    </p>
+  ) : null;
 }
 
 function describe(action: LastAction): [string | null, string] {

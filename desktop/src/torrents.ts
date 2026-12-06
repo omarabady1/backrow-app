@@ -132,6 +132,21 @@ export class TorrentEngine {
     return new Response(body, { status, headers });
   }
 
+  /** length bytes of a file from start (fewer at its end), and the file's length. */
+  async readBytes(infoHash: string, index: number, start: number, length: number): Promise<{ bytes: Buffer; fileLength: number }> {
+    const { file } = await this.file(infoHash, index);
+    const end = Math.min(file.length, start + length) - 1;
+    const parts: Uint8Array[] = [];
+    if (end >= start) for await (const chunk of file[Symbol.asyncIterator]({ start, end })) parts.push(chunk);
+    return { bytes: Buffer.concat(parts).subarray(0, end - start + 1), fileLength: file.length };
+  }
+
+  /** Whether all of a file is on this PC. */
+  async isDownloaded(infoHash: string, index: number): Promise<boolean> {
+    const torrent = await this.client.get(infoHash);
+    return Boolean(torrent?.ready && torrent.files[index]?.done);
+  }
+
   /** The party is over for this torrent: stop sharing it and ask what to do with the file. */
   async release(infoHash: string): Promise<void> {
     const torrent = await this.client.get(infoHash);

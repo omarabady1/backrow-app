@@ -40,6 +40,14 @@ open to other programs). The window reaches the app only through `window.backrow
 - **Keep or delete.** When a party ends, each person keeps or deletes their copy (closing screen,
   or Downloads on the home screen). Unanswered downloads are deleted after 7 days unless "Always
   keep" is on. Data lives in `%APPDATA%\BackRow`.
+- **Subtitles** are each person's own, drawn by the player over the picture (size and timing
+  offset adjustable). Text tracks inside a torrent file are read by one FFmpeg pass into
+  `Subtitles/` next to the download, growing as the file downloads. Arabic and English search goes
+  to the OpenSubtitles API from the main process; its key comes from `desktop/.env`
+  (`BACKROW_OPENSUBTITLES_KEY`, see `.env.example`) and is built into the app. Without a login each
+  person gets 5 downloads a day; downloads are kept in `%APPDATA%\BackRow\subtitles`.
+- **Player shortcuts.** Space or K play/pause, ← → (J L) jump 10 s, for everyone. Just for you:
+  ↑ ↓ volume, M mute, F fullscreen, C subtitles on/off, [ ] subtitles earlier/later.
 - **Invite links** are `https://<site>/r/CODE#t=TOKEN`. The site offers to open
   `backrow://r/CODE#t=TOKEN`, which the app registers.
 - **Updates.** The installer (`BackRow-Setup.exe`, NSIS, per user) and `latest.yml` are published to

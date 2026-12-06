@@ -10,6 +10,7 @@ import { HttpError } from "./errors.js";
 import { findFfmpeg } from "./ffmpeg.js";
 import { Loopback } from "./loopback.js";
 import { DownloadStore } from "./store.js";
+import { EmbeddedSubtitles, OpenSubtitles } from "./subtitles.js";
 import { TorrentEngine } from "./torrents.js";
 
 const IDLE_CHECK_MS = 30_000;
@@ -17,6 +18,9 @@ const SWEEP_MS = 60 * 60_000;
 /** Development: load the window from Vite and talk to the local room server. */
 const DEV_RENDERER_URL = process.env.BACKROW_RENDERER_URL ?? null;
 const serverOrigin = process.env.BACKROW_SERVER_ORIGIN ?? SERVER_ORIGIN;
+/** Built in from desktop/.env (see scripts/build.mjs); the environment overrides it in development. */
+declare const __OPENSUBTITLES_KEY__: string;
+const openSubtitlesKey = process.env.BACKROW_OPENSUBTITLES_KEY || __OPENSUBTITLES_KEY__ || null;
 
 // The app's own scheme behaves like https (storage, fetch, streaming video), but serves only what this app answers.
 protocol.registerSchemesAsPrivileged([
@@ -84,6 +88,15 @@ async function main(): Promise<void> {
   const ffmpeg = findFfmpeg(app.isPackaged ? process.resourcesPath : null);
   if (!ffmpeg) log("No FFmpeg: only MP4 and WebM files will play");
   const converter = ffmpeg ? new Converter(ffmpeg) : null;
+  const embedded = ffmpeg
+    ? new EmbeddedSubtitles(ffmpeg, (h) => store.downloadDir(h), (h, i) => engine.isDownloaded(h, i))
+    : null;
+  const openSubtitles = new OpenSubtitles(
+    openSubtitlesKey,
+    `BackRow v${app.getVersion()}`,
+    join(dataDir, "subtitles"),
+    (h, i, start, length) => engine.readBytes(h, i, start, length),
+  );
   const rendererDir = fileURLToPath(new URL("./renderer/", import.meta.url));
 
   protocol.handle("app", (request) =>
@@ -120,7 +133,32 @@ async function main(): Promise<void> {
     const i = fileIndex(index);
     return converter.probe(`${h}/${i}`, loopback.url(h, i));
   });
-  handle("release", (infoHash: unknown) => engine.release(hash(infoHash)));
+  handle("release", (infoHash: unknown) => {
+    const h = hash(infoHash);
+    embedded?.forget(h);
+    return engine.release(h);
+  });
+  handle("embeddedSubtitle", async (infoHash: unknown, index: unknown, stream: unknown) => {
+    if (!converter || !embedded) throw new HttpError(501, "This copy of BackRow can't read video files");
+    const h = hash(infoHash);
+    const i = fileIndex(index);
+    const url = loopback.url(h, i);
+    const info = await converter.probe(`${h}/${i}`, url);
+    return embedded.read(h, i, fileIndex(stream), url, info.subtitles);
+  });
+  handle("searchSubtitles", (fileName: unknown, file: unknown) => {
+    if (typeof fileName !== "string" || !fileName || fileName.length > 500) throw new HttpError(400, "Bad file name");
+    let target: { infoHash: string; fileIndex: number } | null = null;
+    if (file !== null) {
+      const f = (typeof file === "object" ? file : {}) as Record<string, unknown>;
+      target = { infoHash: hash(f.infoHash), fileIndex: fileIndex(f.fileIndex) };
+    }
+    return openSubtitles.search(fileName, target);
+  });
+  handle("downloadSubtitle", (id: unknown) => {
+    if (typeof id !== "string") throw new HttpError(400, "Bad subtitle id");
+    return openSubtitles.download(id);
+  });
   handle("downloads", () => [...store.downloads]);
   handle("decide", async (infoHash: unknown, keep: unknown) => {
     const h = hash(infoHash);
@@ -167,6 +205,7 @@ async function main(): Promise<void> {
     clearInterval(idleTimer);
     clearInterval(sweepTimer);
     converter?.stopAll();
+    embedded?.stopAll();
     loopback.close();
     // Quitting ends this person's parties: downloads then wait for a keep-or-delete answer.
     void (async () => {
