@@ -4,12 +4,16 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/node_modules/**"] },
+  { ignores: ["**/dist/**", "**/node_modules/**", "**/.wrangler/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["{shared,server,helper}/**/*.ts", "*.ts", "*.js"],
+    files: ["{shared,helper}/**/*.ts", "*.ts", "*.js"],
     languageOptions: { globals: globals.node },
+  },
+  {
+    files: ["server/**/*.ts"],
+    languageOptions: { globals: globals.serviceworker },
   },
   {
     files: ["client/**/*.{ts,tsx}"],

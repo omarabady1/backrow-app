@@ -1,0 +1,13 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "watchparty",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // 8787, wrangler's default, is taken on Omar's PC.
+  "dev": { "port": 8790 },
+  "assets": {
+    "directory": "../client/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/ws", "/healthz"]
+  }
+}
