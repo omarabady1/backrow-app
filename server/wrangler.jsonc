@@ -8,6 +8,11 @@
   "assets": {
     "directory": "../client/dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/ws", "/healthz"]
-  }
+    "run_worker_first": ["/ws/*", "/api/*", "/healthz"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  // The free plan only allows SQLite-backed Durable Objects.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
 }

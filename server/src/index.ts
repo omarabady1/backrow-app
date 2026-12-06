@@ -1,47 +1,61 @@
 import {
-  MAX_MESSAGE_BYTES,
-  PROTOCOL_VERSION,
-  parseClientMessage,
-  type ServerMessage,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
+  isRoomCode,
+  type CreateRoomResponse,
 } from "@watchparty/shared";
+import type { Room } from "./room.js";
 
-// Cloudflare Worker. The web app's files are served by Workers static assets (see wrangler.jsonc);
-// only /healthz and /ws reach this code. Rooms move into Durable Objects in phase 2.
+export { Room } from "./room.js";
 
-function send(socket: WebSocket, message: ServerMessage): void {
-  socket.send(JSON.stringify(message));
+// The web app's files are served by Workers static assets (see wrangler.jsonc);
+// only /healthz, /api/* and /ws/* reach this code.
+
+interface Env {
+  ROOMS: DurableObjectNamespace<Room>;
 }
 
-/** Answers one raw message from a client. Pure, so it is easy to test. */
-export function respond(raw: string | ArrayBuffer, now: number): ServerMessage {
-  const message =
-    typeof raw === "string" && raw.length <= MAX_MESSAGE_BYTES ? parseClientMessage(raw) : null;
-  if (!message) return { type: "error", message: "Invalid message" };
-  switch (message.type) {
-    case "ping":
-      return { type: "pong", clientTime: message.clientTime, serverTime: now };
+function randomCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(ROOM_CODE_LENGTH));
+  // 256 is not a multiple of the alphabet size; the slight bias doesn't matter for room codes.
+  return Array.from(bytes, (b) => ROOM_CODE_ALPHABET[b % ROOM_CODE_ALPHABET.length]).join("");
+}
+
+/** 128 random bits as base64url (22 characters). */
+function randomSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+}
+
+async function createRoom(env: Env): Promise<Response> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = randomCode();
+    const secrets = { inviteToken: randomSecret(), hostKey: randomSecret() };
+    const room = env.ROOMS.get(env.ROOMS.idFromName(code));
+    if (await room.init(secrets)) {
+      const body: CreateRoomResponse = { code, ...secrets };
+      return Response.json(body, { status: 201 });
+    }
   }
-}
-
-function acceptSocket(): Response {
-  const { 0: client, 1: server } = new WebSocketPair();
-  server.accept();
-  send(server, { type: "hello", protocolVersion: PROTOCOL_VERSION, serverTime: Date.now() });
-  server.addEventListener("message", (event) => {
-    send(server, respond(event.data, Date.now()));
-  });
-  return new Response(null, { status: 101, webSocket: client });
+  return new Response("Could not create a room", { status: 503 });
 }
 
 export default {
-  fetch(request: Request): Response {
+  async fetch(request, env): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/healthz") return new Response("ok");
-    if (pathname === "/ws") {
-      return request.headers.get("Upgrade") === "websocket"
-        ? acceptSocket()
-        : new Response("Expected a WebSocket", { status: 426 });
+    if (pathname === "/api/rooms") {
+      return request.method === "POST"
+        ? createRoom(env)
+        : new Response("Method not allowed", { status: 405 });
+    }
+    const ws = /^\/ws\/([^/]+)$/.exec(pathname);
+    if (ws?.[1] && isRoomCode(ws[1])) {
+      return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch(request);
     }
     return new Response("Not found", { status: 404 });
   },
-} satisfies ExportedHandler;
+} satisfies ExportedHandler<Env>;

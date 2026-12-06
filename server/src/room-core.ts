@@ -1,0 +1,371 @@
+import {
+  MAX_MEMBERS,
+  PROTOCOL_VERSION,
+  expectedPosition,
+  parseClientMessage,
+  type ActionKind,
+  type ChatMessage,
+  type ClientMessage,
+  type CloseReason,
+  type ControlAction,
+  type Member,
+  type PlaybackState,
+  type RoomSettings,
+  type ServerMessage,
+} from "@watchparty/shared";
+
+// All of a room's rules, with no Cloudflare APIs, so they can be tested in plain Node.
+// The Room Durable Object feeds it sockets and messages.
+
+export interface Connection {
+  send(message: ServerMessage): void;
+  close(): void;
+}
+
+export interface RoomSecrets {
+  inviteToken: string;
+  hostKey: string;
+}
+
+export interface RoomHooks {
+  /** Everyone has left (after the reconnect grace period). */
+  onEmpty(): void;
+  /** Someone joined an empty room. */
+  onActive(): void;
+  /** The host ended the room. */
+  onEnded(): void;
+  /** Playback or settings changed; keep them so a server restart doesn't reset the room. */
+  save(state: SavedRoomState): void;
+  /** A chat message was added, and possibly an old one dropped from the history. */
+  saveChat(message: ChatMessage, droppedId: number | null): void;
+}
+
+export interface SavedRoomState {
+  playback: PlaybackState;
+  settings: RoomSettings;
+}
+
+/** How long a dropped member keeps their place before they count as having left. */
+export const RECONNECT_GRACE_MS = 30_000;
+/** A stale action (older baseVersion) arriving this soon after a change is dropped. */
+export const CONFLICT_WINDOW_MS = 500;
+export const CHAT_HISTORY_LIMIT = 500;
+
+interface MemberEntry {
+  member: Member;
+  connection: Connection | null;
+  graceTimer: ReturnType<typeof setTimeout> | null;
+}
+
+/** Compares secrets without leaking where they differ through timing. */
+function sameSecret(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export class RoomCore {
+  private readonly members = new Map<string, MemberEntry>();
+  /** Which member each joined connection belongs to. */
+  private readonly memberOf = new Map<Connection, string>();
+  private playback: PlaybackState;
+  private settings: RoomSettings = { waitForBuffering: true };
+  private chat: ChatMessage[] = [];
+  private nextChatId = 1;
+  private ended = false;
+
+  constructor(
+    private readonly secrets: RoomSecrets,
+    private readonly hooks: RoomHooks,
+    private readonly now: () => number = Date.now,
+    saved?: { state: SavedRoomState | null; chat: ChatMessage[] },
+  ) {
+    this.playback = saved?.state?.playback ?? {
+      status: "idle",
+      positionSec: 0,
+      updatedAt: now(),
+      version: 0,
+      source: null,
+      lastAction: null,
+    };
+    this.settings = saved?.state?.settings ?? this.settings;
+    this.chat = saved?.chat.slice(-CHAT_HISTORY_LIMIT) ?? [];
+    this.nextChatId = (this.chat.at(-1)?.id ?? 0) + 1;
+    // Nobody is connected after a restart, so nobody can be buffering.
+    if (this.playback.status === "waiting") this.playback = { ...this.playback, status: "playing", updatedAt: now() };
+  }
+
+  connect(connection: Connection): void {
+    connection.send({ type: "hello", protocolVersion: PROTOCOL_VERSION, serverTime: this.now() });
+  }
+
+  message(connection: Connection, raw: string): void {
+    const message = parseClientMessage(raw);
+    if (!message) return connection.send({ type: "error", message: "Invalid message" });
+    if (message.type === "ping") {
+      return connection.send({ type: "pong", clientTime: message.clientTime, serverTime: this.now() });
+    }
+    if (message.type === "join") return this.join(connection, message);
+
+    const memberId = this.memberOf.get(connection);
+    const entry = memberId ? this.members.get(memberId) : undefined;
+    if (!entry) return connection.send({ type: "error", message: "Join the room first" });
+    this.handle(entry.member, message);
+  }
+
+  disconnect(connection: Connection): void {
+    const memberId = this.memberOf.get(connection);
+    this.memberOf.delete(connection);
+    const entry = memberId ? this.members.get(memberId) : undefined;
+    if (!entry || entry.connection !== connection) return;
+
+    entry.connection = null;
+    entry.member.connected = false;
+    entry.graceTimer = setTimeout(() => this.remove(entry.member.id), RECONNECT_GRACE_MS);
+    // Someone who has dropped out shouldn't hold the room while they're gone.
+    this.setBuffering(entry.member, false);
+    this.broadcastMembers();
+  }
+
+  get memberCount(): number {
+    return this.members.size;
+  }
+
+  private join(connection: Connection, join: Extract<ClientMessage, { type: "join" }>): void {
+    if (this.ended) return this.reject(connection, "ended");
+    if (!sameSecret(join.inviteToken, this.secrets.inviteToken)) {
+      return this.reject(connection, "badInvite");
+    }
+    if (this.memberOf.has(connection)) {
+      return connection.send({ type: "error", message: "Already joined" });
+    }
+
+    let entry = this.members.get(join.memberId);
+    if (!entry && this.members.size >= MAX_MEMBERS) return this.reject(connection, "full");
+
+    const isHost = join.hostKey !== undefined && sameSecret(join.hostKey, this.secrets.hostKey);
+    const wasEmpty = this.members.size === 0;
+    if (entry) {
+      // Reconnect, or the same person opening a second tab: the newest socket wins.
+      if (entry.graceTimer) clearTimeout(entry.graceTimer);
+      entry.graceTimer = null;
+      if (entry.connection) {
+        this.memberOf.delete(entry.connection);
+        entry.connection.send({ type: "closed", reason: "replaced" });
+        entry.connection.close();
+      }
+      entry.connection = connection;
+      entry.member = { ...entry.member, name: join.name, isHost, connected: true, buffering: false };
+    } else {
+      entry = {
+        member: { id: join.memberId, name: join.name, isHost, connected: true, buffering: false },
+        connection,
+        graceTimer: null,
+      };
+      this.members.set(join.memberId, entry);
+    }
+    this.memberOf.set(connection, join.memberId);
+    if (wasEmpty) this.hooks.onActive();
+
+    connection.send({
+      type: "joined",
+      memberId: join.memberId,
+      isHost,
+      playback: this.playback,
+      members: this.memberList(),
+      chat: this.chat,
+      settings: this.settings,
+    });
+    this.broadcastMembers();
+  }
+
+  private handle(member: Member, message: Exclude<ClientMessage, { type: "join" | "ping" }>): void {
+    switch (message.type) {
+      case "play":
+      case "pause":
+      case "seek":
+      case "stop":
+        return this.control(member, message);
+      case "buffering":
+        this.setBuffering(member, message.isBuffering);
+        return this.broadcastMembers();
+      case "chat":
+        return this.addChat(member, message.text);
+      case "setSource":
+        if (!this.requireHost(member)) return;
+        return this.setPlayback(
+          { status: "idle", positionSec: 0, source: { url: message.url } },
+          { kind: "source", member },
+        );
+      case "setWaitForBuffering":
+        if (!this.requireHost(member)) return;
+        this.settings = { waitForBuffering: message.enabled };
+        this.hooks.save({ playback: this.playback, settings: this.settings });
+        this.broadcast({ type: "settings", settings: this.settings });
+        if (!message.enabled) this.resumeIfReady();
+        return;
+      case "kick":
+        if (!this.requireHost(member) || message.memberId === member.id) return;
+        return this.kick(message.memberId);
+      case "endRoom":
+        if (!this.requireHost(member)) return;
+        return this.end();
+    }
+  }
+
+  private control(member: Member, action: ControlAction): void {
+    const now = this.now();
+    const stale = action.baseVersion < this.playback.version;
+    if (stale && now - this.playback.updatedAt < CONFLICT_WINDOW_MS) return;
+    if (!this.playback.source && action.type !== "stop") {
+      return this.sendTo(member.id, { type: "error", message: "No video loaded yet" });
+    }
+
+    switch (action.type) {
+      case "play":
+        return this.setPlayback(
+          { status: this.someoneBuffering() ? "waiting" : "playing", positionSec: action.positionSec },
+          { kind: "play", member },
+        );
+      case "pause":
+        return this.setPlayback(
+          { status: "paused", positionSec: action.positionSec },
+          { kind: "pause", member },
+        );
+      case "seek":
+        return this.setPlayback(
+          {
+            status: this.playback.status === "idle" ? "paused" : this.playback.status,
+            positionSec: action.positionSec,
+          },
+          { kind: "seek", member },
+        );
+      case "stop":
+        return this.setPlayback({ status: "idle", positionSec: 0 }, { kind: "stop", member });
+    }
+  }
+
+  private setBuffering(member: Member, buffering: boolean): void {
+    if (member.buffering === buffering) return;
+    member.buffering = buffering;
+    if (buffering && this.settings.waitForBuffering && this.playback.status === "playing") {
+      this.setPlayback(
+        { status: "waiting", positionSec: expectedPosition(this.playback, this.now()) },
+        { kind: "wait", member },
+      );
+    } else if (!buffering) {
+      this.resumeIfReady();
+    }
+  }
+
+  private resumeIfReady(): void {
+    if (this.playback.status === "waiting" && !this.someoneBuffering()) {
+      this.setPlayback({ status: "playing" }, { kind: "resume", member: null });
+    }
+  }
+
+  private someoneBuffering(): boolean {
+    if (!this.settings.waitForBuffering) return false;
+    for (const { member } of this.members.values()) {
+      if (member.connected && member.buffering) return true;
+    }
+    return false;
+  }
+
+  private setPlayback(
+    change: Partial<Pick<PlaybackState, "status" | "positionSec" | "source">>,
+    action: { kind: ActionKind; member: Member | null },
+  ): void {
+    const next: PlaybackState = {
+      ...this.playback,
+      ...change,
+      updatedAt: this.now(),
+      version: this.playback.version + 1,
+    };
+    next.lastAction = {
+      kind: action.kind,
+      memberId: action.member?.id ?? null,
+      name: action.member?.name ?? null,
+      positionSec: next.positionSec,
+    };
+    this.playback = next;
+    this.hooks.save({ playback: next, settings: this.settings });
+    this.broadcast({ type: "state", playback: next });
+  }
+
+  private addChat(member: Member, text: string): void {
+    const message: ChatMessage = {
+      id: this.nextChatId++,
+      memberId: member.id,
+      name: member.name,
+      text,
+      movieTimeSec: expectedPosition(this.playback, this.now()),
+      sentAt: this.now(),
+    };
+    this.chat.push(message);
+    const dropped = this.chat.length > CHAT_HISTORY_LIMIT ? this.chat.shift() : undefined;
+    this.hooks.saveChat(message, dropped?.id ?? null);
+    this.broadcast({ type: "chat", message });
+  }
+
+  private requireHost(member: Member): boolean {
+    if (member.isHost) return true;
+    this.sendTo(member.id, { type: "error", message: "Only the host can do that" });
+    return false;
+  }
+
+  private kick(memberId: string): void {
+    const entry = this.members.get(memberId);
+    if (!entry) return;
+    if (entry.connection) {
+      entry.connection.send({ type: "closed", reason: "kicked" });
+      this.memberOf.delete(entry.connection);
+      entry.connection.close();
+    }
+    this.remove(memberId);
+  }
+
+  private end(): void {
+    this.ended = true;
+    this.broadcast({ type: "closed", reason: "ended" });
+    for (const entry of this.members.values()) {
+      if (entry.graceTimer) clearTimeout(entry.graceTimer);
+      entry.connection?.close();
+    }
+    this.members.clear();
+    this.memberOf.clear();
+    this.hooks.onEnded();
+  }
+
+  private remove(memberId: string): void {
+    const entry = this.members.get(memberId);
+    if (!entry) return;
+    if (entry.graceTimer) clearTimeout(entry.graceTimer);
+    this.members.delete(memberId);
+    this.setBuffering(entry.member, false);
+    this.broadcastMembers();
+    if (this.members.size === 0) this.hooks.onEmpty();
+  }
+
+  private reject(connection: Connection, reason: CloseReason): void {
+    connection.send({ type: "closed", reason });
+    connection.close();
+  }
+
+  private memberList(): Member[] {
+    return [...this.members.values()].map((e) => e.member);
+  }
+
+  private broadcastMembers(): void {
+    this.broadcast({ type: "members", members: this.memberList() });
+  }
+
+  private sendTo(memberId: string, message: ServerMessage): void {
+    this.members.get(memberId)?.connection?.send(message);
+  }
+
+  private broadcast(message: ServerMessage): void {
+    for (const { connection } of this.members.values()) connection?.send(message);
+  }
+}

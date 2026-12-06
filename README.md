@@ -6,9 +6,24 @@ WatchParty Helper; the server only carries rooms, sync and chat.
 ## Layout
 
 - `shared/` message types and constants used by every part
-- `server/` Cloudflare Worker: `/healthz`, the WebSocket at `/ws`, and the web app's files
+- `server/` Cloudflare Worker: `POST /api/rooms`, the room WebSocket at `/ws/<CODE>`, `/healthz`,
+  and the web app's files. Each room is a Durable Object (`room.ts`); its rules live in
+  `room-core.ts`, which has no Cloudflare APIs so it's tested in plain Node.
 - `client/` React + Vite web app (bare screens; design comes later)
 - `helper/` the local helper, listening on `127.0.0.1:47800` (skeleton for now)
+
+## How sync works
+
+The room's Durable Object owns one playback state (status, position, server time, version).
+Anyone's play, pause, seek or stop goes to the room, which bumps the version and broadcasts
+the new state to everyone. Clients estimate the server clock from ping/pong, follow the
+expected position, nudge the playback rate for drift under 2 s, and seek beyond that. Anyone
+stalled for over 2 s makes the room wait (the host can turn this off). Chat messages are stamped
+with the room's movie time, and tapping a time seeks everyone there.
+
+To try it, load any direct MP4 link, for example Big Buck Bunny (CC BY) from
+`https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4`.
+Two tabs need different origins (`localhost` and `127.0.0.1`) to count as two people.
 
 ## Commands
 
