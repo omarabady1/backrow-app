@@ -47,8 +47,8 @@ export function Lobby({ children }: { children: ReactNode }) {
       </header>
       <main className="lobby">
         <figure className="still">
-          <img src="/still.jpg" alt="A night scene under a stone colonnade: a woman in a yellow coat, a man waiting behind a pillar" />
-          <figcaption>Charade (1963), public domain, Wikimedia Commons</figcaption>
+          <img src="/still.jpg" alt="Overhead shot of two people lying side by side on a frozen cracked lake, one pointing up at the sky" />
+          <figcaption>Eternal Sunshine of the Spotless Mind (2004)</figcaption>
         </figure>
         <section className="panel">{children}</section>
       </main>
