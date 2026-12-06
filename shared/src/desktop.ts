@@ -176,6 +176,11 @@ export const BROWSER_AUDIO = ["aac", "mp3", "opus", "vorbis", "flac"];
 export const BROWSER_VIDEO = ["h264", "vp8", "vp9", "av1"];
 const BROWSER_CONTAINERS = [".mp4", ".m4v", ".webm"];
 
+/** Whether Chromium might play the file as it is (MP4 or WebM), going by its name. */
+export function inBrowserContainer(fileName: string): boolean {
+  return BROWSER_CONTAINERS.includes(fileName.slice(fileName.lastIndexOf(".")).toLowerCase());
+}
+
 /**
  * Picks how to play a file. Files in MP4 or WebM with codecs Chromium knows play as they are;
  * anything else (MKV, AVI, AC-3 or DTS sound) goes through FFmpeg, which only re-encodes the
@@ -183,10 +188,9 @@ const BROWSER_CONTAINERS = [".mp4", ".m4v", ".webm"];
  */
 export function choosePlayMode(fileName: string, media: MediaInfo, canPlayHevc: boolean): PlayMode {
   const videoOk = (codec: string) => BROWSER_VIDEO.includes(codec) || (codec === "hevc" && canPlayHevc);
-  const ext = fileName.slice(fileName.lastIndexOf(".")).toLowerCase();
   const audio = media.audio.find((a) => a.isDefault) ?? media.audio[0];
   const direct =
-    BROWSER_CONTAINERS.includes(ext) &&
+    inBrowserContainer(fileName) &&
     (!media.video || videoOk(media.video.codec)) &&
     (!audio || BROWSER_AUDIO.includes(audio.codec));
   if (direct || media.durationSec === null) return { kind: "direct" };

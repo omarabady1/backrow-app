@@ -542,9 +542,11 @@ function ScreenOverlay({
   if (source.kind === "torrent" && torrent.status === "preparing") {
     return (
       <div className="over">
-        <h2>Finding your copy</h2>
+        <h2>{torrent.reading ? "Getting your copy ready" : "Finding your copy"}</h2>
         <p>
-          Connecting to {source.fileName} ({formatBytes(source.fileSize)}). It downloads to your PC while you watch.
+          {torrent.reading
+            ? "Downloading the parts of the file the player needs first. On a torrent with few people sharing it, this can take a few minutes."
+            : `Connecting to ${source.fileName} (${formatBytes(source.fileSize)}). It downloads to your PC while you watch.`}
         </p>
       </div>
     );

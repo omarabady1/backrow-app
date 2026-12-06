@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   choosePlayMode,
   convertUrl,
+  inBrowserContainer,
   mediaSourceType,
   streamUrl,
   type MediaInfo,
@@ -12,10 +13,14 @@ import type { Player, PlayerMedia } from "./player";
 import type { RoomClient } from "./roomClient";
 
 const STATS_INTERVAL_MS = 2000;
+/** Reading an MKV's details waits on the torrent; each try runs until the app gives up on it. */
+const READ_RETRY_MS = 3000;
+const READ_GIVE_UP_MS = 20 * 60_000;
 
 export type TorrentSourceState =
   | { status: "none" }
-  | { status: "preparing" }
+  /** reading: joined the torrent; waiting for enough of the file to work out how to play it. */
+  | { status: "preparing"; reading: boolean }
   /** info is null when FFmpeg couldn't read the file (it then plays as it is). */
   | { status: "ready"; media: PlayerMedia; info: MediaInfo | null }
   | { status: "error"; error: string };
@@ -39,19 +44,22 @@ export function useTorrentSource(source: PlaybackSource | null, client: RoomClie
     let cancelled = false;
     let statsTimer: number | undefined;
     // These updates come from the app's answers, so set them outside the effect's own run.
-    Promise.resolve().then(() => !cancelled && setState({ status: "preparing" }));
+    Promise.resolve().then(() => !cancelled && setState({ status: "preparing", reading: false }));
 
     (async () => {
       await api.addTorrent(magnet);
-      const { media, info } = await playMedia(infoHash, fileIndex, fileName);
       if (cancelled) return;
-      setState({ status: "ready", media, info });
+      setState({ status: "preparing", reading: true });
+      // From here the room sees how far this download is, also while the file is being read.
       statsTimer = window.setInterval(() => {
         api.fileStatus(infoHash, fileIndex).then(
           (s) => client.send({ type: "stats", stats: { ...s, bufferedSec: Math.round(player.bufferedAhead()) } }),
           () => undefined,
         );
       }, STATS_INTERVAL_MS);
+      const { media, info } = await playMedia(infoHash, fileIndex, fileName, () => cancelled);
+      if (cancelled) return;
+      setState({ status: "ready", media, info });
     })().catch((error: unknown) => {
       if (!cancelled) setState({ status: "error", error: error instanceof Error ? error.message : String(error) });
     });
@@ -75,15 +83,12 @@ async function playMedia(
   infoHash: string,
   fileIndex: number,
   fileName: string,
+  isCancelled: () => boolean,
 ): Promise<{ media: PlayerMedia; info: MediaInfo | null }> {
   const direct: PlayerMedia = { kind: "direct", url: streamUrl(infoHash, fileIndex) };
-  let info: MediaInfo;
-  try {
-    info = await backrow!.mediaInfo(infoHash, fileIndex);
-  } catch {
-    // No converter, or FFmpeg couldn't read it: try playing it as it is.
-    return { media: direct, info: null };
-  }
+  const info = await readInfo(infoHash, fileIndex, fileName, isCancelled);
+  // No converter, or an MP4 FFmpeg couldn't read: try playing it as it is.
+  if (!info) return { media: direct, info: null };
   const mode = choosePlayMode(fileName, info, canPlayHevc(info));
   if (mode.kind === "direct" || info.durationSec === null) return { media: direct, info };
   return {
@@ -96,6 +101,34 @@ async function playMedia(
     },
     info,
   };
+}
+
+/**
+ * What's inside the file. FFmpeg reads the start and end of the file, which can take a while on a
+ * slow torrent, and a try that runs out of time fails. An MP4 or WebM may still play as it is
+ * then, but an MKV or AVI never will, so for those keep trying while more downloads.
+ */
+async function readInfo(
+  infoHash: string,
+  fileIndex: number,
+  fileName: string,
+  isCancelled: () => boolean,
+): Promise<MediaInfo | null> {
+  const started = Date.now();
+  for (;;) {
+    try {
+      return await backrow!.mediaInfo(infoHash, fileIndex);
+    } catch (error) {
+      const noConverter = error instanceof Error && error.message.includes("can't read video files");
+      if (noConverter || inBrowserContainer(fileName) || isCancelled()) return null;
+      if (Date.now() - started > READ_GIVE_UP_MS) {
+        throw new Error("Couldn't read this video file. Too few people may be sharing it; try another torrent.", {
+          cause: error,
+        });
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, READ_RETRY_MS));
+    }
+  }
 }
 
 /** Whether this PC's graphics hardware decodes this HEVC video (Main or Main 10). */
