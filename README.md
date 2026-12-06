@@ -1,17 +1,18 @@
 # BackRow
 
-Private watch parties for a few friends. Each person streams the video through their own
-BackRow Helper; the server only carries rooms, sync and chat.
+Private watch parties for a few friends. BackRow is a Windows app: each person's copy streams
+the movie (a torrent the host has the rights to, or a direct video link) and plays it in sync with
+everyone else. The server only carries rooms, sync and chat; no video goes through it.
 
 ## Layout
 
-- `shared/` message types and constants used by every part
+- `shared/` message types, the app's bridge API (`desktop.ts`) and helpers used by every part
 - `server/` Cloudflare Worker: `POST /api/rooms`, the room WebSocket at `/ws/<CODE>`, `/healthz`,
-  and the web app's files. Each room is a Durable Object (`room.ts`); its rules live in
-  `room-core.ts`, which has no Cloudflare APIs so it's tested in plain Node.
-- `client/` React + Vite web app (bare screens; design comes later)
-- `helper/` the BackRow Helper: a Windows tray app on `127.0.0.1:47800` that downloads
-  the room's torrent with WebTorrent and streams it to the browser while it downloads
+  and the website. Each room is a Durable Object (`room.ts`); its rules live in `room-core.ts`,
+  which has no Cloudflare APIs so it's tested in plain Node.
+- `client/` React + Vite: the app's window, and, in a normal browser, the website (download page;
+  invite links offer "Open in BackRow")
+- `desktop/` the Electron app: WebTorrent, FFmpeg conversion, keep-or-delete, the installer
 
 ## How sync works
 
@@ -22,37 +23,45 @@ expected position, nudge the playback rate for drift under 2 s, and seek beyond 
 stalled for over 2 s makes the room wait (the host can turn this off). Chat messages are stamped
 with the room's movie time, and tapping a time seeks everyone there.
 
-To try it, load any direct MP4 link, for example Big Buck Bunny (CC BY) from
-`https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4`.
-Two tabs need different origins (`localhost` and `127.0.0.1`) to count as two people.
+## The desktop app
 
-## The helper
+The window loads the web app from `app://backrow/`, which the app answers itself (no port is
+open to other programs). The window reaches the app only through `window.backrow`
+(`BackRowApi` in `shared/src/desktop.ts`, wired in `desktop/src/preload.ts`).
 
-Browsers can't talk to normal BitTorrent peers, so each person runs the helper. The site asks it
-to join the room's torrent and plays `http://127.0.0.1:47800/stream/<infoHash>/<file>`, which
-supports seeking; pieces are fetched in playback order, and the rest of the file follows.
-Upload is capped (50 KB/s by default). Only BackRow's pages can use it: requests must be
-addressed to 127.0.0.1, come from an allowed origin (`SITE_ORIGINS` in `shared/src/helper.ts`),
-and carry the pairing token.
+- **Torrents.** WebTorrent runs in the main process over TCP. `app://backrow/media/stream/<infoHash>/<file>`
+  serves a file with seeking while it downloads; pieces come in playback order, the rest follows.
+  Upload is capped (50 KB/s by default).
+- **Conversion.** Files Chromium can't play (MKV, AVI, AC-3 or DTS sound) play through
+  `app://backrow/media/convert/…`: FFmpeg repackages them as fragmented MP4, copying the video and
+  converting only the sound, unless the video codec itself can't be decoded on this PC (then a
+  hardware H.264 encoder re-encodes it). A seek outside what's loaded restarts FFmpeg there.
+  FFmpeg reads the torrent through a loopback server on a random port with a random token.
+- **Keep or delete.** When a party ends, each person keeps or deletes their copy (closing screen,
+  or Downloads on the home screen). Unanswered downloads are deleted after 7 days unless "Always
+  keep" is on. Data lives in `%APPDATA%\BackRow`.
+- **Invite links** are `https://<site>/r/CODE#t=TOKEN`. The site offers to open
+  `backrow://r/CODE#t=TOKEN`, which the app registers.
+- **Updates.** The installer (`BackRow-Setup.exe`, NSIS, per user) and `latest.yml` are published to
+  the public `omarabady1/backrow` releases; the app checks them on start (electron-updater).
 
-When a party ends, the helper asks whether to keep the file (tray notification, its own page at
-http://127.0.0.1:47800, and the room's closing screen). Unanswered downloads are deleted after
-7 days, unless "Always keep" is on. Data lives in `%LOCALAPPDATA%\BackRow`.
-
-`npm run package:helper` builds `helper/dist/BackRowHelper.exe` (a Node single executable).
-It is unsigned, so Windows SmartScreen warns the first time.
+FFmpeg is the LGPL build from BtbN/FFmpeg-Builds, shipped as a separate `ffmpeg.exe`.
 
 ## Commands
 
 ```
 npm install
-npm run build        # needed once so the Worker can serve client/dist
-npm run dev:server   # Worker on :8790 (also serves the built app)
-npm run dev:client   # app with hot reload on :5173, forwards /ws to :8790
-npm run dev:helper   # helper on 127.0.0.1:47800
-npm test             # build + vitest
+node node_modules/electron/install.js   # downloads Electron's runtime once (npm blocks it)
+npm run fetch-ffmpeg -w desktop   # downloads FFmpeg into desktop/vendor once
+npm run build                 # shared + the web app
+npm run dev:server            # Worker on :8790
+npm run dev:desktop           # the app (set BACKROW_SERVER_ORIGIN and VITE_SERVER_ORIGIN
+                              # to http://localhost:8790 to use the local server)
+npm test                      # build + vitest
 npm run lint
 npm run typecheck
+npm run dist:desktop          # desktop/release/BackRow-Setup.exe
+npm run release:desktop       # builds and publishes a release (needs GH_TOKEN)
 ```
 
 ## Deploy (Cloudflare Workers, free plan, no card)
