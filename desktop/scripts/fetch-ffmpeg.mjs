@@ -2,7 +2,7 @@
 // where development runs and the installer build find it. About 180 MB to download.
 import { execFileSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -27,14 +27,15 @@ try {
   if (!res.ok || !res.body) throw new Error(`Download failed: ${res.status}`);
   await pipeline(Readable.fromWeb(res.body), createWriteStream(zip));
 
-  // Windows 10 and later ship bsdtar, which reads zip files.
+  // Windows 10 and later ship bsdtar, which reads zip files. Name it in full: Git Bash's GNU tar can't.
   const out = join(work, "out");
   await mkdir(out);
-  execFileSync("tar", ["-xf", zip, "-C", out], { stdio: "inherit" });
+  const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  execFileSync(tar, ["-xf", zip, "-C", out], { stdio: "inherit" });
   const [folder] = await readdir(out);
   await mkdir(vendor, { recursive: true });
-  await rename(join(out, folder, "bin", "ffmpeg.exe"), target);
-  await rename(join(out, folder, "LICENSE.txt"), join(vendor, "FFMPEG-LICENSE.txt"));
+  await copyFile(join(out, folder, "bin", "ffmpeg.exe"), target);
+  await copyFile(join(out, folder, "LICENSE.txt"), join(vendor, "FFMPEG-LICENSE.txt"));
   console.log(`Saved ${target}`);
 } finally {
   await rm(work, { recursive: true, force: true });

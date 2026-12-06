@@ -17,7 +17,8 @@ beforeEach(async () => {
     engine: { stream: vi.fn(async () => new Response("bytes", { status: 206 })) },
     converter: { stream: vi.fn(async () => new Response("mp4")) },
     inputUrl: (h, i) => `http://127.0.0.1:1/stream/${h}/${i}?token=t`,
-    rendererDir: dir,
+    // As the app passes it: a folder URL turned into a path, with a trailing separator.
+    rendererDir: join(dir, "/"),
     serverOrigin: "https://rooms.example",
   };
 });

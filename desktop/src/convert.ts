@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { BROWSER_AUDIO, type ConvertVideo, type MediaInfo } from "@backrow/shared";
+import type { ConvertVideo, MediaInfo } from "@backrow/shared";
 import { HttpError } from "./errors.js";
 
 /** Reading a file's header can wait on the torrent, but not forever. */
@@ -52,16 +52,20 @@ export class Converter {
       // Hardware encoders want 8-bit 4:2:0; cap at 1080p to keep it fast.
       args.push("-vf", "scale='min(1920,iw)':-2,format=yuv420p", "-c:v", encoder, "-b:v", "8M");
     }
-    if (audio && BROWSER_AUDIO.includes(audio.codec)) args.push("-c:a", "copy");
+    // The player expects AAC sound (see mediaSourceType); anything else is converted.
+    if (audio?.codec === "aac") args.push("-c:a", "copy");
     else if (audio) args.push("-c:a", "aac", "-b:a", "192k", "-ac", "2");
 
     args.push(
-      // Keep the file's own timestamps, so the player's clock matches the movie's.
+      // Keep the file's own timestamps in every fragment (all three options are needed), so a
+      // stream restarted at a seek lands at the right time in the player's buffer.
       "-copyts",
+      "-avoid_negative_ts",
+      "disabled",
+      "-movflags",
+      "frag_keyframe+empty_moov+default_base_moof+frag_discont",
       "-sn",
       "-dn",
-      "-movflags",
-      "frag_keyframe+empty_moov+default_base_moof",
       "-f",
       "mp4",
       "pipe:1",
@@ -69,30 +73,36 @@ export class Converter {
 
     const job = this.start(args);
     const out = job.stdout!;
-    // Reading pauses FFmpeg when the player has enough buffered; cancelling stops it.
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        let open = true;
-        const close = () => {
-          if (open) controller.close();
+    // Reading pauses FFmpeg when the player has enough buffered; cancelling (a seek, or the
+    // player going away) stops it. After that, late output from FFmpeg is dropped.
+    let open = true;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          const close = () => {
+            if (!open) return;
+            open = false;
+            controller.close();
+          };
+          out.on("data", (chunk: Buffer) => {
+            if (!open) return;
+            controller.enqueue(new Uint8Array(chunk));
+            if ((controller.desiredSize ?? 1) <= 0) out.pause();
+          });
+          out.once("end", close);
+          out.once("error", close);
+          job.once("exit", () => setImmediate(close));
+        },
+        pull() {
+          out.resume();
+        },
+        cancel() {
           open = false;
-        };
-        out.on("data", (chunk: Buffer) => {
-          if (!open) return;
-          controller.enqueue(new Uint8Array(chunk));
-          if ((controller.desiredSize ?? 1) <= 0) out.pause();
-        });
-        out.once("end", close);
-        out.once("error", close);
-        job.once("exit", () => setImmediate(close));
+          job.kill();
+        },
       },
-      pull() {
-        out.resume();
-      },
-      cancel() {
-        job.kill();
-      },
-    }, { highWaterMark: 4 * 1024 * 1024, size: (chunk) => chunk.byteLength });
+      { highWaterMark: 4 * 1024 * 1024, size: (chunk) => chunk.byteLength },
+    );
     return new Response(body, { headers: { "content-type": "video/mp4", "cache-control": "no-store" } });
   }
 

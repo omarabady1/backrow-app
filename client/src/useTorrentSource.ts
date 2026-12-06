@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { choosePlayMode, convertUrl, streamUrl, type MediaInfo, type PlaybackSource } from "@backrow/shared";
+import {
+  choosePlayMode,
+  convertUrl,
+  mediaSourceType,
+  streamUrl,
+  type MediaInfo,
+  type PlaybackSource,
+} from "@backrow/shared";
 import { backrow } from "./desktop";
 import type { Player, PlayerMedia } from "./player";
 import type { RoomClient } from "./roomClient";
@@ -75,7 +82,9 @@ async function playMedia(infoHash: string, fileIndex: number, fileName: string):
   if (mode.kind === "direct" || info.durationSec === null) return { kind: "direct", url: streamUrl(infoHash, fileIndex) };
   return {
     kind: "convert",
+    key: `${infoHash}/${fileIndex}`,
     url: (start) => convertUrl(infoHash, fileIndex, start, mode.video),
+    type: mediaSourceType(info, mode.video),
     durationSec: info.durationSec,
   };
 }

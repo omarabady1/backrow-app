@@ -47,6 +47,10 @@ function deepLinkFrom(argv: string[]): string | null {
   return null;
 }
 
+// A slip in the background must never freeze the app behind an error box: log it instead.
+process.on("uncaughtException", (error) => log(`Uncaught: ${error.stack ?? error.message}`));
+process.on("unhandledRejection", (reason) => log(`Unhandled: ${reason instanceof Error ? reason.stack : String(reason)}`));
+
 // One BackRow at a time: a second launch (say, from an invite link) hands its link to the first.
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);

@@ -54,6 +54,7 @@ export function useVideoSync(
       const video = player.video;
       const state = playbackRef.current;
       if (!video || !state?.source) return;
+      player.keepLoading();
       const ahead = player.bufferedAhead();
       const toEnd = player.loadedToEnd();
       const stalled =

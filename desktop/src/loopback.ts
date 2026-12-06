@@ -31,6 +31,7 @@ export class Loopback {
           if (!response.body) return void res.end();
           const body = Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>);
           res.once("close", () => body.destroy());
+          body.once("error", () => res.destroy());
           body.pipe(res);
         },
         (error: Error) => res.writeHead(404).end(error.message),

@@ -128,7 +128,25 @@ export function choosePlayMode(fileName: string, media: MediaInfo, canPlayHevc: 
     (!media.video || videoOk(media.video.codec)) &&
     (!audio || BROWSER_AUDIO.includes(audio.codec));
   if (direct || media.durationSec === null) return { kind: "direct" };
-  return { kind: "convert", video: !media.video || videoOk(media.video.codec) ? "copy" : "h264" };
+  // What the converter's MP4 can carry as it is (see mediaSourceType); VP8 and older get re-encoded.
+  const copyable = (codec: string) => ["h264", "vp9", "av1"].includes(codec) || (codec === "hevc" && canPlayHevc);
+  return { kind: "convert", video: !media.video || copyable(media.video.codec) ? "copy" : "h264" };
+}
+
+/**
+ * The MediaSource type of the converter's output for this file. The player decodes by what the
+ * stream itself says; the type only has to name the right codec families. Sound is always AAC.
+ */
+export function mediaSourceType(media: MediaInfo, video: ConvertVideo): string {
+  const codecs: string[] = [];
+  if (media.video) {
+    const codec = video === "h264" ? "h264" : media.video.codec;
+    const hevc = media.video.profile === "Main 10" ? "hvc1.2.4.L153.B0" : "hvc1.1.6.L153.B0";
+    const strings: Record<string, string> = { h264: "avc1.640033", hevc, vp9: "vp09.00.51.08", av1: "av01.0.13M.08" };
+    codecs.push(strings[codec] ?? "avc1.640033");
+  }
+  if (media.audio.length > 0) codecs.push("mp4a.40.2");
+  return `video/mp4; codecs="${codecs.join(",")}"`;
 }
 
 /** A torrent file as it downloads, with seeking. */

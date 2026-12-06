@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { extname, join, normalize, sep } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { SERVER_ORIGIN } from "@backrow/shared";
 import type { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
@@ -60,7 +60,7 @@ export async function handleAppRequest(request: Request, deps: AppProtocolDeps):
 }
 
 async function serveFile(pathname: string, deps: AppProtocolDeps): Promise<Response> {
-  const root = normalize(deps.rendererDir);
+  const root = resolve(deps.rendererDir);
   let path = normalize(join(root, decodeURIComponent(pathname)));
   if (path !== root && !path.startsWith(root + sep)) throw new HttpError(404, "Not found");
   // App routes like /r/CODE have no file extension: they all load the app's page.
@@ -87,8 +87,9 @@ function contentSecurityPolicy(deps: AppProtocolDeps): string {
     // Direct video links can come from any https site.
     "media-src 'self' https: blob:",
     "img-src 'self' data:",
-    "style-src 'self' 'unsafe-inline'",
-    "font-src 'self' data:",
+    // The design's typeface (Inter) comes from Google Fonts.
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
     "object-src 'none'",
     "base-uri 'none'",
   ].join("; ");

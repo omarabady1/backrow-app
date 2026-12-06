@@ -34,7 +34,8 @@ export class TorrentEngine {
     /** Called when a party's download waits for a keep-or-delete answer. */
     private readonly onEnded: (name: string) => void,
   ) {
-    this.client = new WebTorrent({ uploadLimit: this.uploadBytesPerSec() });
+    // uTP needs a native module, so peers are TCP only.
+    this.client = new WebTorrent({ uploadLimit: this.uploadBytesPerSec(), utp: false });
   }
 
   applySettings(): void {
