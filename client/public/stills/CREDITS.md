@@ -1,21 +1,26 @@
 # Lobby stills
 
-All are public domain in the US (A Trip to the Moon everywhere), taken from Wikimedia Commons, where each file page gives the full reasoning.
-They were resized (short side 1200 px) and black borders were trimmed. The list in code is `client/src/stills.ts`.
+Frames from the films below. They are copyrighted by their owners and are shown in the lobby as credited art, one picked at random each load.
+They were trimmed of thin letterbox edges and saved as JPEG at their source size (short side about 600 to 1000 px). The list in code is `client/src/stills.ts`.
 
-| File | Film | Source | Why it is public domain |
-| --- | --- | --- | --- |
-| charade-colonnade.jpg | Charade (1963), Stanley Donen | https://commons.wikimedia.org/wiki/File:Charade_1963_Audrey_Hepburn.jpg | US release without a valid copyright notice |
-| charade-red-coat.jpg | Charade (1963), Stanley Donen | https://commons.wikimedia.org/wiki/File:Cary_Grant_and_Audrey_Hepburn_in_Charade_2.jpg | US release without a valid copyright notice |
-| the-stranger.jpg | The Stranger (1946), Orson Welles | https://commons.wikimedia.org/wiki/File:Franz_Kindler_(The_Stranger).jpg | Copyright not renewed (US) |
-| scarlet-street.jpg | Scarlet Street (1945), Fritz Lang | https://commons.wikimedia.org/wiki/File:Joan_Bennett_in_Scarlet_Street_(2).jpg | Copyright not renewed (US) |
-| carnival-of-souls.jpg | Carnival of Souls (1962), Herk Harvey | https://commons.wikimedia.org/wiki/File:COS_02.JPG | Released without a copyright notice (US) |
-| trip-to-the-moon.jpg | A Trip to the Moon (1902), Georges Méliès | https://commons.wikimedia.org/wiki/File:Melies_color_Voyage_dans_la_lune.jpg | Published 1902; author died 1938 |
-| charade-close-up.jpg | Charade (1963), Stanley Donen | https://commons.wikimedia.org/wiki/File:Audrey_Hepburn_in_Charade_4.jpg | US release without a valid copyright notice |
-| charade-paris-walk.jpg | Charade (1963), Stanley Donen | https://commons.wikimedia.org/wiki/File:Charade_1963_Audrey_Hepburn_and_Cary_Grant.jpg | US release without a valid copyright notice |
-| sherlock-jr.jpg | Sherlock Jr. (1924), Buster Keaton | https://commons.wikimedia.org/wiki/File:Silent_film_theater_in_Sherlock_Jr.,_1924,_with_Buster_Keaton.png | Published before 1931, public domain in the US |
-| safety-last.jpg | Safety Last! (1923), Fred C. Newmeyer and Sam Taylor | https://commons.wikimedia.org/wiki/File:De_Amerikaanse_komiek_Harold_Lloyd_(1893-1971)_in_een_beroemde_sc%C3%A8ne_uit_zijn_film_Safety_Last,_SFA002014420.jpg | Published before 1931, public domain in the US |
-| the-general.jpg | The General (1926), Buster Keaton | https://commons.wikimedia.org/wiki/File:Buster_Keaton_on_the_cow-catcher_in_The_General.jpg | Published before 1931, public domain in the US |
-| detour.jpg | Detour (1945), Edgar G. Ulmer | https://commons.wikimedia.org/wiki/File:Ann_Savage_and_Tom_Neal_in_Detour.jpg | Copyright not renewed (US) |
-| beat-the-devil.jpg | Beat the Devil (1953), John Huston | https://commons.wikimedia.org/wiki/File:Beat_the_Devil_(film)_Bogart_%26_Jones.png | Italian still photo, public domain in Italy (20 years) and so in the US |
-| royal-wedding.jpg | Royal Wedding (1951), Stanley Donen | https://commons.wikimedia.org/wiki/File:Astaire_-_You%27re_All_the_World_to_Me.jpg | Copyright not renewed (US) |
+| File | Film | Credit |
+| --- | --- | --- |
+| lotr-return-of-the-king.jpg | The Lord of the Rings: The Return of the King (2003), Peter Jackson | © 2003 Lord Dritte Productions Deutschland Filmproduktion GmbH & Co. KG (shown on the frame) |
+| back-to-the-future-mansion.jpg | Back to the Future (1985), Robert Zemeckis | |
+| back-to-the-future-clock-tower.jpg | Back to the Future (1985), Robert Zemeckis | |
+| back-to-the-future-sunglasses.jpg | Back to the Future (1985), Robert Zemeckis | |
+| blade-runner-2049-neon.jpg | Blade Runner 2049 (2017), Denis Villeneuve | |
+| blade-runner-2049-snow.jpg | Blade Runner 2049 (2017), Denis Villeneuve | |
+| drive.jpg | Drive (2011), Nicolas Winding Refn | |
+| dune-part-two-leap.jpg | Dune: Part Two (2024), Denis Villeneuve | |
+| dune-part-two-sunset.jpg | Dune: Part Two (2024), Denis Villeneuve | |
+| eternal-sunshine.jpg | Eternal Sunshine of the Spotless Mind (2004), Michel Gondry | |
+| good-will-hunting.jpg | Good Will Hunting (1997), Gus Van Sant | |
+| memento.jpg | Memento (2000), Christopher Nolan | |
+| parasite.jpg | Parasite (2019), Bong Joon-ho | |
+| pulp-fiction-painting.jpg | Pulp Fiction (1994), Quentin Tarantino | |
+| pulp-fiction-elevator.jpg | Pulp Fiction (1994), Quentin Tarantino | |
+| saving-private-ryan.jpg | Saving Private Ryan (1998), Steven Spielberg | |
+| shutter-island-steps.jpg | Shutter Island (2010), Martin Scorsese | |
+| shutter-island-embrace.jpg | Shutter Island (2010), Martin Scorsese | |
+| shutter-island-drinks.jpg | Shutter Island (2010), Martin Scorsese | |

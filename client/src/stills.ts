@@ -1,113 +1,134 @@
 /**
  * Film stills for the lobby. One is picked each time the app (or the website) loads.
- * Every still here is public domain, because the installer and the website are public.
- * Each one's source and the reason it is free are in client/public/stills/CREDITS.md.
+ * They are copyrighted frames from the films named below, used as credited art; the list with
+ * each film's credit is in client/public/stills/CREDITS.md.
  */
 export interface Still {
   src: string;
   alt: string;
-  /** The film, shown in the corner; it links to the image's Wikimedia Commons page. */
+  /** The film and its year, shown in the corner. */
   film: string;
-  source: string;
+  /** The copyright line, where the frame itself shows one. */
+  copyright?: string;
   /** CSS object-position, so the crop keeps the subject in frame. */
   position?: string;
 }
 
-const COMMONS = "https://commons.wikimedia.org/wiki/File:";
-
 export const STILLS: Still[] = [
   {
-    src: "/stills/charade-colonnade.jpg",
-    alt: "A night scene under a stone colonnade: a woman in a yellow coat, a man waiting behind a pillar",
-    film: "Charade (1963)",
-    source: COMMONS + "Charade_1963_Audrey_Hepburn.jpg",
-    position: "40% 50%",
+    src: "/stills/lotr-return-of-the-king.jpg",
+    alt: "Two hobbits at night, one with wide blue eyes, the other leaning close and speaking urgently",
+    film: "The Lord of the Rings: The Return of the King (2003)",
+    copyright: "© 2003 Lord Dritte Productions Deutschland Filmproduktion GmbH & Co. KG",
+    position: "24% 50%",
   },
   {
-    src: "/stills/charade-red-coat.jpg",
-    alt: "A man in a grey suit and a woman in a red coat standing side by side in front of a hedge",
-    film: "Charade (1963)",
-    source: COMMONS + "Cary_Grant_and_Audrey_Hepburn_in_Charade_2.jpg",
-    position: "66% 30%",
+    src: "/stills/back-to-the-future-mansion.jpg",
+    alt: "A teenager in a red vest and a wild-haired scientist in a dressing gown face each other in a lamplit mansion",
+    film: "Back to the Future (1985)",
+    position: "66% 40%",
   },
   {
-    src: "/stills/the-stranger.jpg",
-    alt: "A man in a dark coat climbing past the giant face of a clock tower beside a gargoyle",
-    film: "The Stranger (1946)",
-    source: COMMONS + "Franz_Kindler_(The_Stranger).jpg",
-    position: "55% 40%",
+    src: "/stills/back-to-the-future-clock-tower.jpg",
+    alt: "A wild-haired scientist grimacing at night, a lit clock face behind him",
+    film: "Back to the Future (1985)",
+    position: "42% 40%",
   },
   {
-    src: "/stills/scarlet-street.jpg",
-    alt: "A woman with dark curls holding a glass at a candlelit table",
-    film: "Scarlet Street (1945)",
-    source: COMMONS + "Joan_Bennett_in_Scarlet_Street_(2).jpg",
-    position: "70% 40%",
+    src: "/stills/back-to-the-future-sunglasses.jpg",
+    alt: "A teenager in a denim jacket lifting mirrored aviator sunglasses",
+    film: "Back to the Future (1985)",
+    position: "50% 40%",
   },
   {
-    src: "/stills/carnival-of-souls.jpg",
-    alt: "A woman in a soaked dress wading out of a river, looking straight ahead",
-    film: "Carnival of Souls (1962)",
-    source: COMMONS + "COS_02.JPG",
-    position: "50% 35%",
+    src: "/stills/blade-runner-2049-neon.jpg",
+    alt: "A bloodied man with a taped nose lit in magenta against a teal haze",
+    film: "Blade Runner 2049 (2017)",
+    position: "45% 40%",
   },
   {
-    src: "/stills/trip-to-the-moon.jpg",
-    alt: "A hand-coloured moon with a face and a rocket stuck in its eye",
-    film: "A Trip to the Moon (1902)",
-    source: COMMONS + "Melies_color_Voyage_dans_la_lune.jpg",
+    src: "/stills/blade-runner-2049-snow.jpg",
+    alt: "Seen from above, a man in a long coat lies on snow-covered steps as snow falls",
+    film: "Blade Runner 2049 (2017)",
+    position: "44% 50%",
   },
   {
-    src: "/stills/charade-close-up.jpg",
-    alt: "Close-up of a wide-eyed woman in a red coat",
-    film: "Charade (1963)",
-    source: COMMONS + "Audrey_Hepburn_in_Charade_4.jpg",
-    position: "50% 30%",
+    src: "/stills/drive.jpg",
+    alt: "A driver half in shadow behind the wheel at night, a toothpick in his mouth",
+    film: "Drive (2011)",
+    position: "45% 40%",
   },
   {
-    src: "/stills/charade-paris-walk.jpg",
-    alt: "A man in a white trench coat and a woman in a yellow coat walking through a Paris park",
-    film: "Charade (1963)",
-    source: COMMONS + "Charade_1963_Audrey_Hepburn_and_Cary_Grant.jpg",
-    position: "58% 40%",
+    src: "/stills/dune-part-two-leap.jpg",
+    alt: "Three silhouetted figures leaping from a cliff toward a dune under an orange sky",
+    film: "Dune: Part Two (2024)",
+    position: "66% 50%",
   },
   {
-    src: "/stills/sherlock-jr.jpg",
-    alt: "A packed silent-film theatre with a pianist at the front and a couple on the screen",
-    film: "Sherlock Jr. (1924)",
-    source: COMMONS + "Silent_film_theater_in_Sherlock_Jr.,_1924,_with_Buster_Keaton.png",
-    position: "40% 50%",
+    src: "/stills/dune-part-two-sunset.jpg",
+    alt: "A young man in desert robes silhouetted against an orange sun setting over the dunes",
+    film: "Dune: Part Two (2024)",
+    position: "48% 40%",
   },
   {
-    src: "/stills/safety-last.jpg",
-    alt: "A man in glasses hanging from the hands of a clock high above a busy street",
-    film: "Safety Last! (1923)",
-    source: COMMONS + "De_Amerikaanse_komiek_Harold_Lloyd_(1893-1971)_in_een_beroemde_sc%C3%A8ne_uit_zijn_film_Safety_Last,_SFA002014420.jpg",
+    src: "/stills/eternal-sunshine.jpg",
+    alt: "Seen from above, a woman with blue hair and a man in a black coat lie side by side on cracked ice",
+    film: "Eternal Sunshine of the Spotless Mind (2004)",
+    position: "50% 50%",
   },
   {
-    src: "/stills/the-general.jpg",
-    alt: "A man lying on the cow-catcher of a steam locomotive, holding a wooden beam",
-    film: "The General (1926)",
-    source: COMMONS + "Buster_Keaton_on_the_cow-catcher_in_The_General.jpg",
+    src: "/stills/good-will-hunting.jpg",
+    alt: "A young man and a bearded man in glasses sit facing each other in a book-filled office",
+    film: "Good Will Hunting (1997)",
+    position: "74% 50%",
   },
   {
-    src: "/stills/detour.jpg",
-    alt: "A woman and a man in a fedora looking toward the camera in a dark diner",
-    film: "Detour (1945)",
-    source: COMMONS + "Ann_Savage_and_Tom_Neal_in_Detour.jpg",
+    src: "/stills/memento.jpg",
+    alt: "In black and white, a man holds a telephone receiver to his face",
+    film: "Memento (2000)",
+    position: "48% 40%",
   },
   {
-    src: "/stills/beat-the-devil.jpg",
-    alt: "A man in a light jacket and a blonde woman in a headscarf smiling at each other by the sea",
-    film: "Beat the Devil (1953)",
-    source: COMMONS + "Beat_the_Devil_(film)_Bogart_%26_Jones.png",
+    src: "/stills/parasite.jpg",
+    alt: "A stern man drives while a smiling woman talks on the phone in the back seat",
+    film: "Parasite (2019)",
+    position: "62% 40%",
   },
   {
-    src: "/stills/royal-wedding.jpg",
-    alt: "A dancer in white tie dancing up the wall of a lamplit room",
-    film: "Royal Wedding (1951)",
-    source: COMMONS + "Astaire_-_You%27re_All_the_World_to_Me.jpg",
-    position: "70% 50%",
+    src: "/stills/pulp-fiction-painting.jpg",
+    alt: "A man in a black suit holding a drink stands by a fireplace under a large painting of a reclining woman",
+    film: "Pulp Fiction (1994)",
+    position: "50% 50%",
+  },
+  {
+    src: "/stills/pulp-fiction-elevator.jpg",
+    alt: "Two men in black suits and ties stand side by side in a cream-walled elevator",
+    film: "Pulp Fiction (1994)",
+    position: "22% 40%",
+  },
+  {
+    src: "/stills/saving-private-ryan.jpg",
+    alt: "Two soldiers in helmets look up in the rain, one shouting",
+    film: "Saving Private Ryan (1998)",
+    position: "45% 40%",
+  },
+  {
+    src: "/stills/shutter-island-steps.jpg",
+    alt: "Two men sit talking on stone steps, one smoking a cigarette",
+    film: "Shutter Island (2010)",
+    position: "27% 40%",
+  },
+  {
+    src: "/stills/shutter-island-embrace.jpg",
+    alt: "A man holds a woman in a yellow floral dress from behind as ash falls through a room",
+    film: "Shutter Island (2010)",
+    position: "50% 40%",
+  },
+  {
+    src: "/stills/shutter-island-drinks.jpg",
+    alt: "Two men in 1950s suits holding glasses stand under fringed lamps in a dark-panelled room",
+    film: "Shutter Island (2010)",
+    position: "56% 40%",
   },
 ];
 

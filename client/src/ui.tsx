@@ -61,11 +61,7 @@ export function Lobby({ children }: { children: ReactNode }) {
       <main className="lobby">
         <figure className="still">
           <img src={lobbyStill.src} alt={lobbyStill.alt} style={{ objectPosition: lobbyStill.position }} />
-          <figcaption>
-            <a href={lobbyStill.source} target="_blank" rel="noreferrer">
-              {lobbyStill.film}, public domain
-            </a>
-          </figcaption>
+          <figcaption title={lobbyStill.copyright}>{lobbyStill.film}</figcaption>
         </figure>
         <section className="panel">{children}</section>
       </main>
