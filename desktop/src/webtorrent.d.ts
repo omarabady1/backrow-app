@@ -31,8 +31,10 @@ declare module "webtorrent" {
     readonly torrentFile: Uint8Array | null;
     /** Which pieces are on this PC and checked. */
     readonly bitfield: { get(index: number): boolean };
-    /** Stops connecting to new peers (connected ones carry on). */
+    /** Stops connecting to new peers and turns away any that find it (connected ones carry on). */
     pause(): void;
+    /** Finds peers; null once the torrent is removed. */
+    readonly discovery: { tracker: { update(): void } | null } | null;
     resume(): void;
     addWebSeed(url: string): void;
     removePeer(id: string): void;
@@ -52,6 +54,8 @@ declare module "webtorrent" {
     static readonly WEBRTC_SUPPORT: boolean;
     constructor(opts?: { uploadLimit?: number; utp?: boolean; dht?: boolean; webSeeds?: boolean });
     readonly torrents: Torrent[];
+    /** The DHT, false when turned off. */
+    readonly dht: { lookup(infoHash: string): void } | false | null;
     add(torrentId: string | Uint8Array, opts?: AddOptions): Torrent;
     get(torrentId: string): Promise<Torrent | null>;
     remove(torrentId: string | Torrent, opts?: { destroyStore?: boolean }): Promise<void>;

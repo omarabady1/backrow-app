@@ -52,7 +52,7 @@ export class TorrentEngine {
     this.client.throttleDownload(this.paused ? 0 : kbps > 0 ? kbps * 1024 : -1);
   }
 
-  /** Pauses or resumes every download. Peers stay connected, so resuming is instant. */
+  /** Pauses or resumes every download. */
   setPaused(paused: boolean): boolean {
     this.paused = paused;
     for (const torrent of this.client.torrents) if (torrent.ready) this.applyPause(torrent);
@@ -71,7 +71,18 @@ export class TorrentEngine {
     } else {
       torrent.resume();
       for (const url of torrent.urlList ?? []) torrent.addWebSeed(url);
+      this.findPeers(torrent);
     }
+  }
+
+  /**
+   * A pause loses the peers: their piece requests time out and drop them, and WebTorrent turns
+   * away any new ones. Trackers and the DHT would only hand peers over again at their next
+   * announce, many minutes away, so on resume they're asked at once.
+   */
+  private findPeers(torrent: Torrent): void {
+    torrent.discovery?.tracker?.update();
+    if (this.client.dht) this.client.dht.lookup(torrent.infoHash);
   }
 
   /** Adds a torrent (magnet link or .torrent bytes) and waits for its file list. */
