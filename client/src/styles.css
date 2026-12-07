@@ -118,10 +118,14 @@ a.btn { text-decoration: none; color: var(--text); }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 /* The controls float over the bottom of the picture and fade out while the movie plays and the mouse rests. */
-.deck { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; padding: 44px 20px 18px; display: grid; gap: 12px; background: linear-gradient(to top, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.6) 55%, transparent); transition: opacity 0.3s var(--ease), transform 0.3s var(--ease); }
+.deck { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; padding: 44px 20px 18px; display: grid; gap: 12px; background: linear-gradient(to top, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.6) 55%, transparent); transition: opacity 0.3s var(--ease), transform 0.3s var(--ease), visibility 0s; }
 .player.idle { cursor: none; }
-.player.idle .deck { opacity: 0; transform: translateY(12px); pointer-events: none; }
+/* Once faded, the controls are hidden outright: in fullscreen on Windows, the see-through bar
+   still covered whatever was under it, so subtitles at the bottom vanished with the controls. */
+.player.idle .deck { opacity: 0; transform: translateY(12px); pointer-events: none; visibility: hidden; transition: opacity 0.3s var(--ease), transform 0.3s var(--ease), visibility 0s linear 0.3s; }
 /* Subtitles step up out of the controls' way while they show. */
+/* Subtitles sit above the picture and its overlays. */
+.subtitle { z-index: 2; }
 .subtitle:not(.subtitle-top) { transition: transform 0.3s var(--ease); }
 .player:not(.idle) .subtitle:not(.subtitle-top) { transform: translateY(-104px); }
 /* the movie's timeline carries the chat: every message is a tick at its movie time */

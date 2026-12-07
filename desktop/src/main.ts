@@ -27,6 +27,12 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 
+// In fullscreen, Chromium on Windows hands the video and the black bars of a wide movie to the
+// system to draw (a power saving), and then doesn't draw page content that sits only over the
+// bars: one-line subtitles in the bottom bar vanished whenever the controls hid. Turning off just
+// the letterbox part wasn't enough, so the app draws everything itself, like any page.
+app.commandLine.appendSwitch("disable-direct-composition");
+
 /** Development: BACKROW_DATA_DIR runs a second, separate copy (its own downloads and settings). */
 const dataDir = process.env.BACKROW_DATA_DIR ?? join(app.getPath("appData"), "BackRow");
 app.setPath("userData", dataDir);
