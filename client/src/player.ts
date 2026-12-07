@@ -1,3 +1,5 @@
+import { SAME_TIMING, type CopyTiming } from "@backrow/shared";
+
 /** What the <video> plays: a file as it is, or the app's conversion of it. */
 export type PlayerMedia =
   | { kind: "direct"; url: string }
@@ -22,11 +24,16 @@ const KEEP_BEHIND_SEC = 20;
  * reads as they are play from their URL. Converted files are fed through a MediaSource: the
  * converter keeps the movie's timestamps, so each stream lands at its true place in the buffer.
  * A seek outside what's loaded starts a new stream there; earlier parts stay loaded.
+ *
+ * Times here are the room's, unless they say "file". A person's own copy of the movie can run
+ * on a slightly different clock (a different release: see CopyTiming); the player maps between
+ * the two, so the rest of the app only deals in the room's time.
  */
 export class Player {
   private media: PlayerMedia | null = null;
   private feed: Feed | null = null;
   private attached: HTMLVideoElement | null = null;
+  private timing: CopyTiming = SAME_TIMING;
 
   constructor(private readonly ref: { readonly current: HTMLVideoElement | null }) {}
 
@@ -36,14 +43,50 @@ export class Player {
     return video;
   }
 
+  /** Where the movie is, in the room's time. */
   get time(): number {
+    return this.toRoom(this.fileTime);
+  }
+
+  /** Where this copy's file is (for subtitles read out of the file itself). */
+  get fileTime(): number {
     return this.video?.currentTime ?? 0;
   }
 
+  /** The movie's length, in the room's time. */
   get duration(): number {
+    const d = this.fileDuration;
+    return d > 0 ? this.toRoom(d) : 0;
+  }
+
+  private get fileDuration(): number {
     if (this.media?.kind === "convert") return this.media.durationSec;
     const d = this.video?.duration ?? 0;
     return Number.isFinite(d) ? d : 0;
+  }
+
+  /** How this copy lines up with the room (SAME_TIMING for the room's own file). */
+  setTiming(timing: CopyTiming): void {
+    this.timing = timing;
+  }
+
+  /** Whether the room is at a time before this copy's file starts (a copy held back at the start). */
+  beforeStart(roomSec: number): boolean {
+    return this.toFile(roomSec) < 0;
+  }
+
+  /** Plays at this speed relative to the room (1 keeps pace; drift correction nudges it). */
+  setRate(rate: number): void {
+    const video = this.video;
+    if (video) video.playbackRate = rate * this.timing.scale;
+  }
+
+  private toFile(roomSec: number): number {
+    return roomSec * this.timing.scale - this.timing.delaySec;
+  }
+
+  private toRoom(fileSec: number): number {
+    return (fileSec + this.timing.delaySec) / this.timing.scale;
   }
 
   get seeking(): boolean {
@@ -66,9 +109,11 @@ export class Player {
     }
   }
 
-  seek(sec: number): void {
+  /** Moves to a time in the room's movie. */
+  seek(roomSec: number): void {
     const video = this.video;
     if (!video || !this.media) return;
+    const sec = Math.max(0, this.toFile(roomSec));
     video.currentTime = sec;
     if (this.feed && !this.isLoaded(sec)) this.feed.load(sec);
   }
@@ -78,12 +123,12 @@ export class Player {
     const video = this.video;
     if (!video || !this.feed || this.feed.reading) return;
     const t = video.currentTime;
-    if (!this.isLoaded(t) && t < this.duration - 0.5) this.feed.load(t);
+    if (!this.isLoaded(t) && t < this.fileDuration - 0.5) this.feed.load(t);
   }
 
-  /** Seconds of video loaded ahead of the playhead. */
+  /** Seconds of the room's movie loaded ahead of the playhead. */
   bufferedAhead(): number {
-    return this.video ? bufferedAhead(this.video) : 0;
+    return this.video ? bufferedAhead(this.video) / this.timing.scale : 0;
   }
 
   /**

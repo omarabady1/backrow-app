@@ -3,10 +3,10 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
-import type { TorrentEngine } from "./torrents.js";
+import type { MediaFiles } from "./media-files.js";
 
 /**
- * FFmpeg is a separate program, so it can't read app:// addresses. It reads torrent files from
+ * FFmpeg is a separate program, so it can't read app:// addresses. It reads movie files from
  * this small server instead: on 127.0.0.1 only, at a random port, and only with a random token.
  */
 export class Loopback {
@@ -14,7 +14,7 @@ export class Loopback {
   private readonly server: Server;
   private port = 0;
 
-  constructor(engine: Pick<TorrentEngine, "stream">) {
+  constructor(media: Pick<MediaFiles, "stream">) {
     this.server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       const m = /^\/stream\/([0-9a-f]{40})\/(\d+)$/.exec(url.pathname);
@@ -25,7 +25,7 @@ export class Loopback {
         timingSafeEqual(given, Buffer.from(this.token));
       if (!ok || !m || (req.method !== "GET" && req.method !== "HEAD")) return void res.writeHead(404).end();
 
-      engine.stream(m[1]!, Number(m[2]), req.headers.range ?? null, req.method).then(
+      media.stream(m[1]!, Number(m[2]), req.headers.range ?? null, req.method).then(
         (response) => {
           res.writeHead(response.status, Object.fromEntries(response.headers));
           if (!response.body) return void res.end();

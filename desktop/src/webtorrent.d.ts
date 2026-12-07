@@ -29,6 +29,8 @@ declare module "webtorrent" {
     readonly urlList: string[];
     /** The .torrent file's bytes, once the file list is known. */
     readonly torrentFile: Uint8Array | null;
+    /** Which pieces are on this PC and checked. */
+    readonly bitfield: { get(index: number): boolean };
     /** Stops connecting to new peers (connected ones carry on). */
     pause(): void;
     resume(): void;
@@ -41,6 +43,9 @@ declare module "webtorrent" {
     deselect?: boolean;
     /** Trackers to use on top of the torrent's own. */
     announce?: string[];
+    /** A chunk store class to use instead of files under path, and options passed to it. */
+    store?: new (chunkLength: number, opts: never) => unknown;
+    storeOpts?: Record<string, unknown>;
   }
 
   export default class WebTorrent extends EventEmitter {
@@ -63,6 +68,11 @@ declare module "parse-torrent" {
     name?: string;
     announce?: string[];
     urlList?: string[];
+    /** Known once the torrent's file list is (from a .torrent file, not a bare magnet link). */
+    files?: { path: string; length: number; offset: number }[];
+    length?: number;
+    pieceLength?: number;
+    pieces?: string[];
   }
   export default function parseTorrent(torrentId: string | Uint8Array): Promise<ParsedTorrent>;
   export function toMagnetURI(parsed: ParsedTorrent): string;

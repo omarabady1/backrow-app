@@ -15,7 +15,8 @@ import { inviteLink, roomIdentity, saveName, savedName } from "./identity";
 import { RoomClient, type RoomSnapshot } from "./roomClient";
 import { useVideoSync } from "./useVideoSync";
 import { useSeekFeedback } from "./useSeekFeedback";
-import { useTorrentSource, type TorrentSourceState } from "./useTorrentSource";
+import { useMovieCopy, type CopyState } from "./useMovieCopy";
+import { CopyCard } from "./CopyCard";
 import { HostTools } from "./HostTools";
 import { ChatLog } from "./ChatLog";
 import { useBackButton } from "./backButton";
@@ -168,12 +169,28 @@ function Room({
   const playback = room.playback;
   const source = playback?.source ?? null;
   const player = useMemo(() => new Player(videoRef), []);
-  const torrent = useTorrentSource(room.closedReason ? null : source, client, player);
+  const copy = useMovieCopy(room.closedReason ? null : source, room.members, room.memberId, client, player);
+  const movie = copy.state;
   const media = useMemo<PlayerMedia | null>(
-    () =>
-      source?.kind === "url" ? { kind: "direct", url: source.url } : torrent.status === "ready" ? torrent.media : null,
-    [source, torrent],
+    () => (source?.kind === "url" ? { kind: "direct", url: source.url } : movie.status === "ready" ? movie.media : null),
+    [source, movie],
   );
+  // An own copy of another release runs on its own clock; the player maps it to the room's.
+  useEffect(() => player.setTiming(copy.timing), [player, copy.timing]);
+  // A file the player can't read (a damaged download, an odd own copy) says so instead of loading forever.
+  const [playError, setPlayError] = useState(false);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const onError = () => setPlayError(true);
+    const onLoad = () => setPlayError(false);
+    video.addEventListener("error", onError);
+    video.addEventListener("loadstart", onLoad);
+    return () => {
+      video.removeEventListener("error", onError);
+      video.removeEventListener("loadstart", onLoad);
+    };
+  }, []);
   const { autoplayBlocked, unblock } = useVideoSync(player, client, playback, media);
   const { pendingSec, loading, seekStarted } = useSeekFeedback(player, playback, client);
   const saveSession = useSessionRecorder(code, identity.inviteToken, room, client);
@@ -185,13 +202,15 @@ function Room({
   const target = useMemo<SubtitleTarget | null>(() => {
     if (!source) return null;
     if (source.kind === "url") return { key: source.url, fileName: sourceTitle(source)!.name, file: null, embedded: [] };
+    // Subtitle choices are remembered per movie; tracks and the fingerprint come from the file this PC plays.
+    const file = copy.file;
     return {
-      key: `${source.infoHash}/${source.fileIndex}`,
-      fileName: source.fileName,
-      file: { infoHash: source.infoHash, fileIndex: source.fileIndex },
-      embedded: torrent.status === "ready" ? (torrent.info?.subtitles ?? []) : [],
+      key: source.kind === "torrent" ? `${source.infoHash}/${source.fileIndex}` : `f:${source.fileSize}:${source.fileName}`,
+      fileName: file?.fileName ?? source.fileName,
+      file: file && { infoHash: file.id, fileIndex: file.index },
+      embedded: movie.status === "ready" ? (movie.info?.subtitles ?? []) : [],
     };
-  }, [source, torrent]);
+  }, [source, movie, copy.file]);
   const [subs, updateSubs] = useMovieSubtitles(target?.key ?? null);
   const subtitleRoom = useMemo<SubtitleRoom>(
     () => ({
@@ -433,7 +452,7 @@ function Room({
           <p className="lede">{closed.text}</p>
         </div>
         {room.closedReason === "ended" && (room.chat.length > 0 || source) && <Recap room={room} />}
-        {source?.kind === "torrent" && backrow && (
+        {source?.kind === "torrent" && backrow && !copy.own && (
           <KeepOrDelete infoHash={source.infoHash} name={source.fileName} size={source.fileSize} />
         )}
         <div className="actions">
@@ -504,11 +523,19 @@ function Room({
             }}
           >
             <video ref={videoRef} playsInline preload="auto" />
-            <SubtitleLayer player={player} track={track} offsetSec={subs.offsetSec} look={subtitleStyle} />
+            <SubtitleLayer
+              player={player}
+              track={track}
+              offsetSec={subs.offsetSec}
+              look={subtitleStyle}
+              fileClock={subs.choice.kind === "file"}
+            />
             <ScreenOverlay
               isHost={room.isHost}
               source={source}
-              torrent={torrent}
+              movie={movie}
+              pickOwn={copy.pickOwn}
+              playError={Boolean(media) && playError}
               autoplayBlocked={autoplayBlocked}
               unblock={unblock}
               openHost={openHost}
@@ -577,9 +604,10 @@ function Room({
 
         <aside className="side">
           <People room={room} client={client} code={code} token={identity.inviteToken} />
-          {source?.kind === "torrent" && (torrent.status === "ready" || (torrent.status === "preparing" && torrent.reading)) && (
+          {source?.kind === "torrent" && !copy.own && (movie.status === "ready" || (movie.status === "preparing" && movie.reading)) && (
             <DownloadCard infoHash={source.infoHash} fileIndex={source.fileIndex} />
           )}
+          {source && backrow && <CopyCard source={source} copy={copy} />}
           <Chat
             client={client}
             messages={room.chat}
@@ -668,7 +696,9 @@ function CopyInvite({ code, token }: { code: string; token: string }) {
 function ScreenOverlay({
   isHost,
   source,
-  torrent,
+  movie,
+  pickOwn,
+  playError,
   autoplayBlocked,
   unblock,
   openHost,
@@ -677,7 +707,10 @@ function ScreenOverlay({
 }: {
   isHost: boolean;
   source: PlaybackSource | null;
-  torrent: TorrentSourceState;
+  movie: CopyState;
+  pickOwn: () => Promise<boolean>;
+  /** The player gave up on this copy's file. */
+  playError: boolean;
   autoplayBlocked: boolean;
   unblock: () => void;
   openHost: () => void;
@@ -691,7 +724,7 @@ function ScreenOverlay({
         <h2>The screen is dark</h2>
         {isHost ? (
           <>
-            <p>Load a torrent or a video link and it starts for everyone at once.</p>
+            <p>Load a torrent, a movie on your PC or a video link, and it starts for everyone at once.</p>
             <button className="btn btn-pri btn-lg" onClick={openHost}>
               Load a movie
             </button>
@@ -702,25 +735,41 @@ function ScreenOverlay({
       </div>
     );
   }
-  if (source.kind === "torrent" && torrent.status === "preparing") {
+  if (source.kind === "file" && movie.status === "pick") {
+    return <PickCopy fileName={source.fileName} fileSize={source.fileSize} isHost={isHost} pickOwn={pickOwn} />;
+  }
+  if (source.kind !== "url" && movie.status === "preparing") {
+    const torrent = source.kind === "torrent";
     return (
       <div className="over">
-        <h2>{torrent.reading ? "Getting your copy ready" : torrent.stillLooking ? "Still looking for people sharing it" : "Finding your copy"}</h2>
+        <h2>{movie.reading ? "Getting your copy ready" : movie.stillLooking ? "Still looking for people sharing it" : "Finding your copy"}</h2>
         <p>
-          {torrent.reading
-            ? "Downloading the parts of the file the player needs first. On a torrent with few people sharing it, this can take a few minutes."
-            : torrent.stillLooking
+          {movie.reading
+            ? torrent
+              ? "Getting the parts of the file the player needs first. On a torrent with few people sharing it, this can take a few minutes."
+              : "Reading your file."
+            : movie.stillLooking
               ? "Nobody sharing this movie has answered yet. BackRow keeps trying, and it starts as soon as someone does."
               : `Connecting to ${source.fileName} (${formatBytes(source.fileSize)}). It downloads to your PC while you watch.`}
         </p>
       </div>
     );
   }
-  if (source.kind === "torrent" && torrent.status === "error") {
+  if (source.kind !== "url" && movie.status === "error") {
     return (
       <div className="over">
-        <h2>The torrent didn't start</h2>
-        <p role="alert">{torrent.error}</p>
+        <h2>{source.kind === "torrent" ? "The movie didn't start" : "Your copy didn't start"}</h2>
+        <p role="alert">{movie.error}</p>
+      </div>
+    );
+  }
+  if (playError) {
+    return (
+      <div className="over">
+        <h2>Your copy didn't play</h2>
+        <p role="alert">
+          The player couldn't read this file{source.kind === "url" ? "" : ". Try another copy, or download the room's torrent"}.
+        </p>
       </div>
     );
   }
@@ -744,6 +793,38 @@ function ScreenOverlay({
     );
   }
   return null;
+}
+
+/** The room plays a file from the host's PC: each person picks their own copy of it. */
+function PickCopy({
+  fileName,
+  fileSize,
+  isHost,
+  pickOwn,
+}: {
+  fileName: string;
+  fileSize: number;
+  isHost: boolean;
+  pickOwn: () => Promise<boolean>;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="over">
+      <h2>{isHost ? "Pick your copy again" : "Pick your copy of the movie"}</h2>
+      <p>
+        {isHost
+          ? `BackRow can't find ${fileName} where it was.`
+          : `The host plays ${fileName} (${formatBytes(fileSize)}) from their PC. Pick your own copy; another release works too.`}
+      </p>
+      <button
+        className="btn btn-pri btn-lg"
+        onClick={() => pickOwn().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))}
+      >
+        Pick a file on my PC
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
 }
 
 function listNames(names: string[]): string {
@@ -1019,8 +1100,10 @@ function Toast({ action, version }: { action: LastAction | null; version: number
   );
 }
 
-function memberState(m: Member): { text: string; buffering: boolean } {
+function memberState(m: Member, source: PlaybackSource | null): { text: string; buffering: boolean } {
   if (!m.connected) return { text: "Stepped out", buffering: false };
+  // A movie from the host's PC waits for each friend to pick their own copy.
+  if (m.buffering && source?.kind === "file" && !m.copy) return { text: "Picking a copy", buffering: true };
   if (m.buffering) return { text: "Catching up", buffering: true };
   return { text: "Watching", buffering: false };
 }
@@ -1035,7 +1118,7 @@ function People({ room, client, code, token }: { room: RoomSnapshot; client: Roo
       </h2>
       <ul className="people">
         {room.members.map((m) => {
-          const state = memberState(m);
+          const state = memberState(m, room.playback?.source ?? null);
           return (
             <li key={m.id} className={m.connected ? "" : "off"}>
               <Avatar id={m.id} name={m.name} />
@@ -1045,6 +1128,11 @@ function People({ room, client, code, token }: { room: RoomSnapshot; client: Roo
                   {m.id === room.memberId && " (you)"}
                 </span>
                 {m.isHost && <span className="pill">Host</span>}
+                {m.copy?.own && (
+                  <span className="pill" title="Watching a copy from their own PC">
+                    Own copy
+                  </span>
+                )}
               </div>
               {m.stats ? (
                 <span

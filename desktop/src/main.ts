@@ -8,7 +8,9 @@ import { handleAppRequest } from "./app-protocol.js";
 import { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
 import { findFfmpeg } from "./ffmpeg.js";
+import { LocalFiles, isId } from "./local-files.js";
 import { Loopback } from "./loopback.js";
+import { MediaFiles } from "./media-files.js";
 import { resolveServerOrigin } from "./server-origin.js";
 import { SessionStore } from "./sessions.js";
 import { DownloadStore } from "./store.js";
@@ -96,19 +98,21 @@ async function main(): Promise<void> {
   );
   const sessions = await SessionStore.open(dataDir);
   const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`));
-  const loopback = new Loopback(engine);
+  const localFiles = await LocalFiles.open(dataDir);
+  const media = new MediaFiles(engine, localFiles, store);
+  const loopback = new Loopback(media);
   await loopback.start();
   const ffmpeg = findFfmpeg(app.isPackaged ? process.resourcesPath : null);
   if (!ffmpeg) log("No FFmpeg: only MP4 and WebM files will play");
   const converter = ffmpeg ? new Converter(ffmpeg) : null;
   const embedded = ffmpeg
-    ? new EmbeddedSubtitles(ffmpeg, (h) => store.downloadDir(h), (h, i) => engine.isDownloaded(h, i))
+    ? new EmbeddedSubtitles(ffmpeg, (h) => media.dir(h), (h, i) => media.isDownloaded(h, i))
     : null;
   const openSubtitles = new OpenSubtitles(
     openSubtitlesKey,
     `BackRow v${app.getVersion()}`,
     join(dataDir, "subtitles"),
-    (h, i, start, length) => engine.readBytes(h, i, start, length),
+    (h, i, start, length) => media.readBytes(h, i, start, length),
   );
   const rendererDir = fileURLToPath(new URL("./renderer/", import.meta.url));
   // Development: BACKROW_SERVER_ORIGIN uses a local room server.
@@ -119,7 +123,7 @@ async function main(): Promise<void> {
 
   protocol.handle("app", (request) =>
     handleAppRequest(request, {
-      engine,
+      media,
       converter,
       inputUrl: (infoHash, index) => loopback.url(infoHash, index),
       rendererDir,
@@ -150,6 +154,30 @@ async function main(): Promise<void> {
     const h = hash(infoHash);
     const i = fileIndex(index);
     return converter.probe(`${h}/${i}`, loopback.url(h, i));
+  });
+  handle("pickMovieFile", async () => {
+    const options: OpenDialogOptions = {
+      title: "Pick your copy of the movie",
+      properties: ["openFile"],
+      filters: [
+        { name: "Movies", extensions: ["mkv", "mp4", "m4v", "webm", "avi", "mov"] },
+        { name: "All files", extensions: ["*"] },
+      ],
+    };
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    const path = result.canceled ? null : result.filePaths[0];
+    return path ? localFiles.add(path) : null;
+  });
+  handle("localFile", (id: unknown) => localFiles.info(localId(id)));
+  handle("useOwnCopy", async (infoHash: unknown, index: unknown, id: unknown, magnet: unknown, fileSize: unknown) => {
+    const h = hash(infoHash);
+    const i = fileIndex(index);
+    if (typeof magnet !== "string" || !magnet.startsWith("magnet:?") || magnet.length > 8192) throw new HttpError(400, "Bad magnet link");
+    if (typeof fileSize !== "number" || !Number.isSafeInteger(fileSize) || fileSize < 0) throw new HttpError(400, "Bad file size");
+    const copy = await localFiles.info(localId(id));
+    if (!copy) throw new HttpError(404, "That movie file was moved or changed. Pick it again.");
+    embedded?.forget(h);
+    return engine.shareOwnCopy(h, i, { path: await localFiles.path(copy.id), size: copy.size }, { magnet, fileSize });
   });
   handle("release", (infoHash: unknown) => {
     const h = hash(infoHash);
@@ -313,6 +341,11 @@ function isAppFrame(event: IpcMainInvokeEvent): boolean {
 
 function hash(value: unknown): string {
   if (typeof value !== "string" || !/^[0-9a-f]{40}$/.test(value)) throw new HttpError(400, "Bad torrent id");
+  return value;
+}
+
+function localId(value: unknown): string {
+  if (typeof value !== "string" || !isId(value)) throw new HttpError(400, "Bad file id");
   return value;
 }
 

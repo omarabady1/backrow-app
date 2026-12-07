@@ -45,7 +45,7 @@ export function useSeekFeedback(
           setWaitingForVideo(false);
         }, HIDE_AFTER_MS);
       }
-      setPendingSec((sec) => (sec !== null && Math.abs(video.currentTime - sec) < ARRIVED_SEC ? null : sec));
+      setPendingSec((sec) => (sec !== null && Math.abs(player.time - sec) < ARRIVED_SEC ? null : sec));
     };
     const events = ["seeking", "seeked", "waiting", "playing", "canplay", "loadeddata", "timeupdate", "progress", "emptied"];
     for (const name of events) video.addEventListener(name, update);

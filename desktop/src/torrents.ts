@@ -1,11 +1,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { extname, join, relative, isAbsolute } from "node:path";
 import parseRange from "range-parser";
 import WebTorrent, { type Torrent, type TorrentFile } from "webtorrent";
 import parseTorrent, { toMagnetURI, type ParsedTorrent } from "parse-torrent";
 import type { FileStatus, TorrentInfo } from "@backrow/shared";
 import type { DownloadStore } from "./store.js";
 import { HttpError } from "./errors.js";
+import { OwnCopyStore } from "./own-copy-store.js";
 
 /** How long to wait for a torrent's file list from peers before giving up. */
 const METADATA_TIMEOUT_MS = 90_000;
@@ -29,6 +30,10 @@ const VIDEO_TYPES: Record<string, string> = {
 export class TorrentEngine {
   private readonly client: WebTorrent;
   private readonly lastUsed = new Map<string, number>();
+  /** Torrents shared from a person's own copy of the movie (see shareOwnCopy), with the copy's path. */
+  private readonly ownCopies = new Map<string, string>();
+  /** Stopping a torrent and switching it to someone's own copy run one at a time per torrent. */
+  private readonly queues = new Map<string, Promise<unknown>>();
   private paused = false;
 
   constructor(
@@ -77,6 +82,11 @@ export class TorrentEngine {
     } catch {
       throw new HttpError(400, "That isn't a valid magnet link or .torrent file");
     }
+    // After any switch to or from someone's own copy of this torrent has finished.
+    return this.serial(parsed.infoHash, () => this.addParsed(source, parsed));
+  }
+
+  private async addParsed(source: string | Uint8Array, parsed: ParsedTorrent): Promise<TorrentInfo> {
     // A magnet link needs peers to send the file list; once one has, it's kept here, so opening
     // the same movie again (or after a restart) starts at once, even with nobody answering yet.
     const known = typeof source === "string" ? await this.savedMetadata(parsed.infoHash) : null;
@@ -182,6 +192,82 @@ export class TorrentEngine {
     return { bytes: Buffer.concat(parts).subarray(0, end - start + 1), fileLength: file.length };
   }
 
+  /**
+   * The person watches their own copy of the movie instead of downloading this torrent. The app
+   * stops downloading it and deletes what it downloaded (unless it was kept), then checks the copy
+   * against the torrent piece by piece. If it is exactly the torrent's file, the app shares it with
+   * the torrent's other people, reading it where it is and never changing it. Returns whether it's
+   * shared; a different release (or a torrent whose file list never arrived) isn't.
+   */
+  shareOwnCopy(
+    infoHash: string,
+    index: number,
+    copy: { path: string; size: number },
+    room: { magnet: string; fileSize: number },
+  ): Promise<boolean> {
+    return this.serial(infoHash, () => this.switchToOwnCopy(infoHash, index, copy, room));
+  }
+
+  private async switchToOwnCopy(
+    infoHash: string,
+    index: number,
+    copy: { path: string; size: number },
+    room: { magnet: string; fileSize: number },
+  ): Promise<boolean> {
+    if (this.ownCopies.get(infoHash) === copy.path && (await this.client.get(infoHash))) return true;
+    const sameSize = copy.size === room.fileSize;
+    let existing = await this.client.get(infoHash);
+    let metadata = existing?.torrentFile ?? (await this.savedMetadata(infoHash));
+    if (!metadata && sameSize) {
+      // The pieces' fingerprints come with the file list, which only people sharing it can send.
+      await parseTorrent(room.magnet)
+        .then((parsed) => this.addParsed(room.magnet, parsed))
+        .catch(() => undefined);
+      existing = await this.client.get(infoHash);
+      metadata = existing?.torrentFile ?? null;
+    }
+    if (existing) {
+      this.lastUsed.delete(infoHash);
+      this.ownCopies.delete(infoHash);
+      await this.client.remove(existing, { destroyStore: false });
+    }
+    // Never delete the copy itself, should someone pick a file from the app's own download.
+    const dir = this.store.downloadDir(infoHash);
+    const inside = relative(dir, copy.path);
+    if (inside.startsWith("..") || isAbsolute(inside)) await this.store.discard(infoHash);
+    if (!metadata || !sameSize) return false;
+
+    const parsed = await parseTorrent(metadata);
+    const file = parsed.files?.[index];
+    if (!file || file.length !== copy.size || !parsed.pieceLength) return false;
+    const torrent = this.client.add(metadata, {
+      deselect: true,
+      store: OwnCopyStore,
+      storeOpts: { copyPath: copy.path, fileIndex: index },
+      announce: parsed.announce ?? [],
+    });
+    // The file list is known, so this waits only for WebTorrent to check the pieces on this PC.
+    await new Promise<void>((resolve, reject) => {
+      if (torrent.ready) return resolve();
+      torrent.once("ready", () => resolve());
+      torrent.once("error", (error: Error) => reject(new HttpError(502, error.message)));
+    });
+    // The pieces wholly inside this file; the ones it shares with neighbouring files can't be checked.
+    const pieceLength = parsed.pieceLength;
+    const first = Math.ceil(file.offset / pieceLength);
+    const fileEnd = file.offset + file.length;
+    const last = fileEnd === parsed.length ? parsed.pieces!.length - 1 : Math.floor(fileEnd / pieceLength) - 1;
+    let same = last >= first;
+    for (let i = first; same && i <= last; i++) same = torrent.bitfield.get(i);
+    if (!same) {
+      await this.client.remove(torrent, { destroyStore: false });
+      return false;
+    }
+    this.ownCopies.set(infoHash, copy.path);
+    this.touch(infoHash);
+    return true;
+  }
+
   /** Whether all of a file is on this PC. */
   async isDownloaded(infoHash: string, index: number): Promise<boolean> {
     const torrent = await this.client.get(infoHash);
@@ -189,10 +275,19 @@ export class TorrentEngine {
   }
 
   /** The party is over for this torrent: stop sharing it and ask what to do with the file. */
-  async release(infoHash: string): Promise<void> {
+  release(infoHash: string): Promise<void> {
+    return this.serial(infoHash, () => this.stop(infoHash));
+  }
+
+  private async stop(infoHash: string): Promise<void> {
     const torrent = await this.client.get(infoHash);
     this.lastUsed.delete(infoHash);
     if (!torrent) return;
+    if (this.ownCopies.delete(infoHash)) {
+      // Shared from the person's own copy: nothing was downloaded, so there's nothing to ask about.
+      await this.client.remove(torrent, { destroyStore: false });
+      return;
+    }
     const downloaded = torrent.downloaded;
     await this.client.remove(infoHash, { destroyStore: false });
     const pending = await this.store.markEnded(infoHash, downloaded);
@@ -222,8 +317,9 @@ export class TorrentEngine {
     await this.whenReady(torrent);
     const file = torrent.files[index];
     if (!file) throw new HttpError(404, "No such file in that torrent");
-    // Download the whole chosen file in the background; streams still jump the queue.
-    file.select();
+    // Download the whole chosen file in the background; streams still jump the queue. (A torrent
+    // shared from someone's own copy downloads nothing: its store only reads.)
+    if (!this.ownCopies.has(infoHash)) file.select();
     this.touch(infoHash);
     return { torrent, file };
   }
@@ -248,6 +344,15 @@ export class TorrentEngine {
     } catch {
       // Only a shortcut for next time; the magnet link still works without it.
     }
+  }
+
+  /** Runs fn after whatever is already running for this torrent. */
+  private serial<T>(infoHash: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.queues.get(infoHash) ?? Promise.resolve()).then(fn, fn);
+    const settled = run.catch(() => undefined);
+    this.queues.set(infoHash, settled);
+    void settled.then(() => this.queues.get(infoHash) === settled && this.queues.delete(infoHash));
+    return run;
   }
 
   private touch(infoHash: string): void {

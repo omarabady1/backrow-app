@@ -3,13 +3,14 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { SERVER_ORIGIN } from "@backrow/shared";
 import type { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
-import type { TorrentEngine } from "./torrents.js";
+import type { MediaFiles } from "./media-files.js";
 
 export interface AppProtocolDeps {
-  engine: Pick<TorrentEngine, "stream">;
+  /** Torrent files and people's own files. */
+  media: Pick<MediaFiles, "stream">;
   /** Null when FFmpeg isn't available. */
   converter: Pick<Converter, "stream"> | null;
-  /** Where FFmpeg reads a torrent file from. */
+  /** Where FFmpeg reads a movie file from. */
   inputUrl(infoHash: string, index: number): string;
   /** The built web app (client/dist). */
   rendererDir: string;
@@ -31,14 +32,14 @@ const TYPES: Record<string, string> = {
 
 /**
  * Answers app://backrow/…: the window's own files, and its video. /media/stream plays a torrent
- * file as it downloads; /media/convert plays it through FFmpeg. Nothing here touches the network,
+ * file as it downloads (or a person's own file); /media/convert plays it through FFmpeg. Nothing here touches the network,
  * so there is no port for other programs or websites to reach.
  */
 export async function handleAppRequest(request: Request, deps: AppProtocolDeps): Promise<Response> {
   const url = new URL(request.url);
   try {
     let m = /^\/media\/stream\/([0-9a-f]{40})\/(\d+)$/.exec(url.pathname);
-    if (m) return await deps.engine.stream(m[1]!, Number(m[2]), request.headers.get("range"), request.method);
+    if (m) return await deps.media.stream(m[1]!, Number(m[2]), request.headers.get("range"), request.method);
 
     m = /^\/media\/convert\/([0-9a-f]{40})\/(\d+)$/.exec(url.pathname);
     if (m) {

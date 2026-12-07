@@ -14,7 +14,7 @@ beforeEach(async () => {
   await writeFile(join(dir, "index.html"), "<!doctype html><title>BackRow</title>");
   await writeFile(join(dir, "assets", "app.js"), "console.log(1)");
   deps = {
-    engine: { stream: vi.fn(async () => new Response("bytes", { status: 206 })) },
+    media: { stream: vi.fn(async () => new Response("bytes", { status: 206 })) },
     converter: { stream: vi.fn(async () => new Response("mp4")) },
     inputUrl: (h, i) => `http://127.0.0.1:1/stream/${h}/${i}?token=t`,
     // As the app passes it: a folder URL turned into a path, with a trailing separator.
@@ -57,7 +57,7 @@ describe("app:// media", () => {
   it("streams torrent files with the player's range", async () => {
     const res = await get(`/media/stream/${HASH}/2`, { range: "bytes=10-" });
     expect(res.status).toBe(206);
-    expect(deps.engine.stream).toHaveBeenCalledWith(HASH, 2, "bytes=10-", "GET");
+    expect(deps.media.stream).toHaveBeenCalledWith(HASH, 2, "bytes=10-", "GET");
   });
 
   it("converts from the asked time, reading through the loopback address", async () => {

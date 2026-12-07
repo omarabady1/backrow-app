@@ -15,6 +15,7 @@ export function formatSpeed(bytesPerSec: number): string {
 export function sourceTitle(source: PlaybackSource | null): { name: string; meta: string } | null {
   if (!source) return null;
   if (source.kind === "torrent") return { name: source.fileName, meta: `${formatBytes(source.fileSize)} · torrent` };
+  if (source.kind === "file") return { name: source.fileName, meta: `${formatBytes(source.fileSize)} · from the host's PC` };
   let file = source.url;
   try {
     file = decodeURIComponent(new URL(source.url).pathname.split("/").pop() || source.url);

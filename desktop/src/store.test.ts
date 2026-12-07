@@ -122,6 +122,26 @@ it("treats downloads left active by a crash as ended", async () => {
   expect(reopened.downloads[0]?.state).toBe("pending");
 });
 
+it("throws away a download someone swapped for their own copy, but never a kept movie", async () => {
+  const store = await open();
+  await withFile(store);
+  await store.markActive(HASH, "Film.2024.mkv");
+  const partial = store.downloadDir(HASH);
+  await store.discard(HASH);
+  expect(store.downloads).toEqual([]);
+  expect(await exists(partial)).toBe(false);
+
+  await withFile(store);
+  await store.markActive(HASH, "Film.2024.mkv");
+  await store.markEnded(HASH, 4);
+  await store.decide(HASH, true);
+  const kept = store.downloadDir(HASH);
+  await store.markActive(HASH, "Film.2024.mkv");
+  await store.discard(HASH);
+  expect(await exists(join(kept, "Film.2024.mkv"))).toBe(true);
+  expect(store.downloads).toHaveLength(1);
+});
+
 it("names kept folders safely", () => {
   expect(folderName("X-Men.2000.1080p.mkv")).toBe("X-Men.2000.1080p");
   expect(folderName('Who: "Me"?. ')).toBe("Who Me");

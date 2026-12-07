@@ -9,6 +9,10 @@ const api: BackRowApi = {
   fileStatus: (infoHash, fileIndex) => ipcRenderer.invoke("fileStatus", infoHash, fileIndex),
   mediaInfo: (infoHash, fileIndex) => ipcRenderer.invoke("mediaInfo", infoHash, fileIndex),
   release: (infoHash) => ipcRenderer.invoke("release", infoHash),
+  pickMovieFile: () => ipcRenderer.invoke("pickMovieFile"),
+  localFile: (id) => ipcRenderer.invoke("localFile", id),
+  useOwnCopy: (infoHash, fileIndex, localId, room) =>
+    ipcRenderer.invoke("useOwnCopy", infoHash, fileIndex, localId, room.magnet, room.fileSize),
   downloads: () => ipcRenderer.invoke("downloads"),
   decide: (infoHash, keep) => ipcRenderer.invoke("decide", infoHash, keep),
   pauseDownloads: (paused) => ipcRenderer.invoke("pauseDownloads", paused),

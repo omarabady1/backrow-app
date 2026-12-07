@@ -191,11 +191,14 @@ export function SubtitleLayer({
   track,
   offsetSec,
   look,
+  fileClock,
 }: {
   player: Player;
   track: TrackState;
   offsetSec: number;
   look: SubtitleStyle;
+  /** The track was read out of this copy's own file, so it follows the file's clock, not the room's. */
+  fileClock: boolean;
 }) {
   const cues = track.status === "ready" ? track.cues : null;
   const [showing, setShowing] = useState<Cue[]>([]);
@@ -208,7 +211,7 @@ export function SubtitleLayer({
     let last: Cue[] = [];
     let lastAspect: number | null = null;
     const tick = () => {
-      const now = activeCues(cues, player.time - offsetSec);
+      const now = activeCues(cues, (fileClock ? player.fileTime : player.time) - offsetSec);
       if (now.length !== last.length || now.some((c, i) => c !== last[i])) {
         last = now;
         setShowing(now);
@@ -223,7 +226,7 @@ export function SubtitleLayer({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [cues, player, offsetSec]);
+  }, [cues, player, offsetSec, fileClock]);
 
   if (!cues || showing.length === 0) return null;
   const lines = (cues: Cue[]) =>

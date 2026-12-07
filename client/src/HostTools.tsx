@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
-import type { TorrentInfo } from "@backrow/shared";
+import type { LocalFileInfo, PlaybackSource, TorrentInfo } from "@backrow/shared";
 import { api } from "./desktop";
 import type { RoomClient } from "./roomClient";
 import { formatBytes } from "./format";
+import { movieKey, saveCopy } from "./ownCopies";
 
 const VIDEO_FILE = /\.(mp4|m4v|webm|mkv|mov|avi)$/i;
 
@@ -93,20 +94,65 @@ function UrlPicker({ client, onDone }: { client: RoomClient; onDone: () => void 
   );
 }
 
-/** Open a .torrent or paste a magnet, confirm the rights, pick the video file inside. */
+/**
+ * Open a .torrent or paste a magnet, confirm the rights, pick the video file inside. A movie
+ * already on this PC can go with it (it plays from here, and the torrent serves friends without
+ * one) or play on its own (each friend then picks their own copy).
+ */
 function TorrentPicker({ client, onDone }: { client: RoomClient; onDone: () => void }) {
   const [magnet, setMagnet] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [own, setOwn] = useState<LocalFileInfo | null>(null);
   const [rights, setRights] = useState(false);
   const [info, setInfo] = useState<TorrentInfo | null>(null);
   const [fileIndex, setFileIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const hasTorrent = Boolean(file || magnet.trim());
+
+  /** Loads the movie for everyone; this PC plays its own copy of it when one was picked. */
+  function play(source: PlaybackSource) {
+    const key = movieKey(source);
+    if (key) saveCopy(key, { id: own?.id ?? null, delaySec: 0 });
+    client.send({ type: "setSource", rightsConfirmed: rights, source });
+    setInfo(null);
+    setOwn(null);
+    onDone();
+  }
+
+  async function pickOwn() {
+    setError(null);
+    try {
+      const picked = await api().pickMovieFile();
+      if (picked) setOwn(picked);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** Just the file on this PC, no torrent: friends each pick their own copy. */
+  async function playOwnOnly(copy: LocalFileInfo) {
+    setBusy(true);
+    setError(null);
+    try {
+      // Friends compare their copy's length with this one's.
+      const media = await api()
+        .mediaInfo(copy.id, 0)
+        .catch(() => null);
+      play({ kind: "file", fileName: copy.name, fileSize: copy.size, durationSec: media?.durationSec ?? null });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function open(event: FormEvent) {
     event.preventDefault();
+    if (!hasTorrent) {
+      if (own) return void playOwnOnly(own);
+      return setError("Choose a .torrent file, paste a magnet link or pick a movie on your PC.");
+    }
     if (!rights) return setError("Tick the box to confirm you have the rights first.");
-    if (!file && !magnet.trim()) return setError("Choose a .torrent file or paste a magnet link.");
     setBusy(true);
     setError(null);
     setInfo(null);
@@ -116,7 +162,9 @@ function TorrentPicker({ client, onDone }: { client: RoomClient; onDone: () => v
       setInfo(result);
       const videos = result.files.filter((f) => VIDEO_FILE.test(f.name));
       const biggest = [...videos].sort((a, b) => b.length - a.length)[0];
-      setFileIndex(biggest?.index ?? null);
+      // The file the same size as the copy on this PC is most likely the same movie.
+      const same = own ? videos.find((f) => f.length === own.size) : undefined;
+      setFileIndex((same ?? biggest)?.index ?? null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -127,20 +175,14 @@ function TorrentPicker({ client, onDone }: { client: RoomClient; onDone: () => v
   function load() {
     const chosen = info?.files.find((f) => f.index === fileIndex);
     if (!info || !chosen) return;
-    client.send({
-      type: "setSource",
-      rightsConfirmed: rights,
-      source: {
-        kind: "torrent",
-        magnet: info.magnet,
-        infoHash: info.infoHash,
-        fileIndex: chosen.index,
-        fileName: chosen.name.split(/[\\/]/).pop() ?? chosen.name,
-        fileSize: chosen.length,
-      },
+    play({
+      kind: "torrent",
+      magnet: info.magnet,
+      infoHash: info.infoHash,
+      fileIndex: chosen.index,
+      fileName: chosen.name.split(/[\\/]/).pop() ?? chosen.name,
+      fileSize: chosen.length,
     });
-    setInfo(null);
-    onDone();
   }
 
   if (info) {
@@ -198,10 +240,34 @@ function TorrentPicker({ client, onDone }: { client: RoomClient; onDone: () => v
           </label>
         </div>
       </div>
-      <label className="check">
-        <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I have the rights to share
-        and watch this.
-      </label>
+      <div className="field">
+        <label htmlFor="own-copy">Already on your PC?</label>
+        <div className="joined">
+          <input id="own-copy" className="input" readOnly value={own ? `${own.name} · ${formatBytes(own.size)}` : ""} placeholder="Optional" />
+          {own ? (
+            <button type="button" className="btn btn-out" onClick={() => setOwn(null)}>
+              Clear
+            </button>
+          ) : (
+            <button type="button" className="btn btn-out" onClick={() => void pickOwn()}>
+              Pick a file
+            </button>
+          )}
+        </div>
+        <p className="hint">
+          {!own
+            ? "Play your own copy instead of downloading. Friends can use theirs, even another release."
+            : hasTorrent
+              ? "It plays from your PC. Friends without it download the torrent, and if your file is the torrent's exact file, they get it from you too."
+              : "Friends pick their own copy of it. Add a torrent too, and friends without one can download it."}
+        </p>
+      </div>
+      {hasTorrent && (
+        <label className="check">
+          <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />I have the rights to share
+          and watch this.
+        </label>
+      )}
       {error && (
         <p className="alert" role="alert">
           {error}
@@ -209,7 +275,7 @@ function TorrentPicker({ client, onDone }: { client: RoomClient; onDone: () => v
       )}
       <div className="actions">
         <button type="submit" className="btn btn-pri" disabled={busy}>
-          {busy ? "Finding the files…" : "Open torrent"}
+          {busy ? (hasTorrent ? "Finding the files…" : "Reading your file…") : hasTorrent || !own ? "Open torrent" : "Play for everyone"}
         </button>
       </div>
     </form>

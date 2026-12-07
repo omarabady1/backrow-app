@@ -170,6 +170,19 @@ describe("playback", () => {
     expect(host.last("members")?.members.find((m) => m.name === "Sara")?.stats).toEqual(stats);
   });
 
+  it("plays a file from the host's PC without a torrent, and shares which copy each member watches", () => {
+    const host = join("host_member", "Omar", true);
+    const friend = join("friend_member", "Sara");
+    const source = { kind: "file" as const, fileName: "Film.mkv", fileSize: 4e9, durationSec: 7200.5 };
+    send(host, { type: "setSource", source, rightsConfirmed: false });
+    expect(playback(friend)!.source).toEqual(source);
+    send(friend, { type: "copy", copy: { own: true, durationSec: 7204 } });
+    expect(host.last("members")?.members.find((m) => m.name === "Sara")?.copy).toEqual({ own: true, durationSec: 7204 });
+    // A new movie starts with nobody's copy known.
+    send(host, { type: "setSource", source: { kind: "url", url: URL_A }, rightsConfirmed: false });
+    expect(host.last("members")?.members.find((m) => m.name === "Sara")?.copy).toBeNull();
+  });
+
   it("drops a stale action that lands right after another change", () => {
     const { host, friend } = roomWithVideo();
     now += 10_000;

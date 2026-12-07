@@ -182,6 +182,7 @@ export class RoomCore {
           connected: true,
           buffering: false,
           stats: null,
+          copy: null,
         },
         connection,
         graceTimer: null,
@@ -227,7 +228,11 @@ export class RoomCore {
             message: "Confirm you have the rights to share and watch this first",
           });
         }
-        for (const entry of this.members.values()) entry.member.stats = null;
+        // Download stats and copies belong to the last movie.
+        for (const entry of this.members.values()) {
+          entry.member.stats = null;
+          entry.member.copy = null;
+        }
         // Subtitles belong to a movie: a new one starts with none.
         if (this.subtitles.length > 0) {
           this.subtitles = [];
@@ -248,6 +253,10 @@ export class RoomCore {
         return this.broadcastMembers();
       case "stats":
         member.stats = message.stats;
+        return this.broadcastMembers();
+      case "copy":
+        if (!this.playback.source) return;
+        member.copy = message.copy;
         return this.broadcastMembers();
       case "setWaitForBuffering":
         if (!this.requireHost(member)) return;

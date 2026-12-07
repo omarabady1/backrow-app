@@ -4,7 +4,7 @@
 import type { SubtitleLanguage } from "./desktop.js";
 import type { PlaybackSource, PlaybackState } from "./playback.js";
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Max size of one incoming message, in bytes. A shared subtitle file may be bigger. */
 export const MAX_MESSAGE_BYTES = 16 * 1024;
@@ -54,6 +54,8 @@ export type ClientMessage =
   | { type: "chat"; text: string }
   | { type: "setSource"; source: PlaybackSource; rightsConfirmed: boolean }
   | { type: "stats"; stats: MemberStats | null }
+  /** Which copy of the playing movie this member watches; null while they have none yet. */
+  | { type: "copy"; copy: MemberCopy | null }
   | { type: "setWaitForBuffering"; enabled: boolean }
   | { type: "kick"; memberId: string }
   | { type: "endRoom" }
@@ -107,6 +109,14 @@ export interface MemberStats {
   bufferedSec: number;
 }
 
+/** The copy of the movie a member watches. */
+export interface MemberCopy {
+  /** A file of their own from their PC, rather than the room's torrent or link. */
+  own: boolean;
+  /** Its length, so others can tell whether theirs is the same cut; null until it's read. */
+  durationSec: number | null;
+}
+
 export interface Member {
   id: string;
   name: string;
@@ -114,6 +124,8 @@ export interface Member {
   connected: boolean;
   buffering: boolean;
   stats: MemberStats | null;
+  /** Cleared when the host loads another movie. (Missing from servers before protocol 4.) */
+  copy?: MemberCopy | null;
 }
 
 export interface ChatMessage {
@@ -226,7 +238,25 @@ function parseSource(d: unknown): PlaybackSource | null {
       fileSize: d.fileSize as number,
     };
   }
+  if (d.kind === "file") {
+    if (!text(d.fileName, MAX_FILE_NAME_LENGTH)) return null;
+    if (!Number.isSafeInteger(d.fileSize) || (d.fileSize as number) < 0) return null;
+    if (d.durationSec !== null && !duration(d.durationSec)) return null;
+    return { kind: "file", fileName: d.fileName, fileSize: d.fileSize as number, durationSec: d.durationSec as number | null };
+  }
   return null;
+}
+
+/** A movie's length in seconds: up to a day. */
+function duration(value: unknown): value is number {
+  return finite(value) && value > 0 && value < 86_400;
+}
+
+function parseCopy(d: unknown): MemberCopy | null | undefined {
+  if (d === null) return null;
+  if (!isRecord(d) || typeof d.own !== "boolean") return undefined;
+  if (d.durationSec !== null && !duration(d.durationSec)) return undefined;
+  return { own: d.own, durationSec: d.durationSec as number | null };
 }
 
 function parseStats(d: unknown): MemberStats | null | undefined {
@@ -312,6 +342,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "stats": {
       const stats = parseStats(d.stats);
       return stats === undefined ? null : { type: "stats", stats };
+    }
+    case "copy": {
+      const copy = parseCopy(d.copy);
+      return copy === undefined ? null : { type: "copy", copy };
     }
     case "setWaitForBuffering":
       return typeof d.enabled === "boolean"

@@ -55,6 +55,18 @@ export interface TorrentInfo {
   files: TorrentFileInfo[];
 }
 
+/**
+ * A movie file a person picked from their own PC. Its id is 40 hex digits like a torrent's
+ * infoHash, and every call and address below that takes an infoHash and file number takes it too,
+ * with file number 0.
+ */
+export interface LocalFileInfo {
+  id: string;
+  /** The file's name, without its folder. */
+  name: string;
+  size: number;
+}
+
 export interface FileStatus {
   downloadBps: number;
   uploadBps: number;
@@ -207,6 +219,17 @@ export interface BackRowApi {
   mediaInfo(infoHash: string, fileIndex: number): Promise<MediaInfo>;
   /** The party is done with this torrent: stop sharing it. */
   release(infoHash: string): Promise<void>;
+  /** Asks the person for a movie file on their PC with Windows' file picker; null if they cancel. */
+  pickMovieFile(): Promise<LocalFileInfo | null>;
+  /** A file picked before, if it's still there and unchanged. */
+  localFile(id: string): Promise<LocalFileInfo | null>;
+  /**
+   * Watch a picked file instead of this torrent's: stops and deletes this PC's download of it
+   * (unless kept), then checks the file against the torrent piece by piece (the torrent's own
+   * file, from room). Returns true when it is exactly the torrent's file and the app now shares it
+   * with friends still downloading; release(infoHash) stops that.
+   */
+  useOwnCopy(infoHash: string, fileIndex: number, localId: string, room: { magnet: string; fileSize: number }): Promise<boolean>;
   downloads(): Promise<DownloadEntry[]>;
   /** Keep the file (it moves to the Kept folder), or delete it now. problem says if a kept file couldn't move. */
   decide(infoHash: string, keep: boolean): Promise<{ downloads: DownloadEntry[]; problem: string | null }>;

@@ -83,14 +83,21 @@ export function useVideoSync(
       }
 
       if (state.status !== "playing" || player.seeking) return;
+      const expected = expectedPosition(state, client.serverNow());
+      // A copy held back by its timing waits at its first frame until the room gets there.
+      if (player.beforeStart(expected)) {
+        if (!video.paused) video.pause();
+        if (video.currentTime > 0.05) player.seek(0);
+        return;
+      }
       // A restarted conversion loads paused; carry on playing once it's there.
       if (video.paused) return void video.play().catch(() => undefined);
-      const correction = driftCorrection(expectedPosition(state, client.serverNow()), player.time);
-      if (correction.kind === "none") video.playbackRate = 1;
-      else if (correction.kind === "rate") video.playbackRate = correction.rate;
+      const correction = driftCorrection(expected, player.time);
+      if (correction.kind === "none") player.setRate(1);
+      else if (correction.kind === "rate") player.setRate(correction.rate);
       else {
-        video.playbackRate = 1;
-        player.seek(expectedPosition(state, client.serverNow()));
+        player.setRate(1);
+        player.seek(expected);
       }
     }, TICK_MS);
 
@@ -122,7 +129,8 @@ function apply(
   const tolerance = state.status === "playing" ? DRIFT_IGNORE_SEC : 0.01;
   if (Math.abs(player.time - target) > tolerance) player.seek(target);
   if (state.status === "playing") {
-    video.playbackRate = 1;
+    player.setRate(1);
+    if (player.beforeStart(target)) return;
     video.play().then(
       () => setAutoplayBlocked(false),
       (error: unknown) => {

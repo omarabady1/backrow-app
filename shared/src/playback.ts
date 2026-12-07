@@ -13,7 +13,10 @@ export interface LastAction {
   positionSec: number;
 }
 
-/** What the room is watching: a direct video URL, or one file inside a torrent. */
+/**
+ * What the room is watching: a direct video URL, one file inside a torrent, or a movie file on
+ * the host's PC with no torrent (everyone else plays their own copy of it).
+ */
 export type PlaybackSource =
   | { kind: "url"; url: string }
   | {
@@ -23,6 +26,13 @@ export type PlaybackSource =
       fileIndex: number;
       fileName: string;
       fileSize: number;
+    }
+  | {
+      kind: "file";
+      fileName: string;
+      fileSize: number;
+      /** The host's copy's length, for friends to compare theirs with; null when it couldn't be read. */
+      durationSec: number | null;
     };
 
 export interface PlaybackState {
@@ -95,6 +105,48 @@ export class ClockSync {
     return this.samples.length ? Math.min(...this.samples.map((s) => s.roundTrip)) : null;
   }
 }
+
+/**
+ * How a person's own copy of the movie lines up with the room's time. The room runs on the
+ * reference copy's clock (the torrent's file, or the host's); this copy's time is
+ * roomTime * scale - delaySec. scale is below 1 for a PAL copy, which runs 4% fast.
+ */
+export interface CopyTiming {
+  scale: number;
+  /** Positive: this copy is held back (it shows things that much later than it otherwise would). */
+  delaySec: number;
+}
+
+export const SAME_TIMING: CopyTiming = { scale: 1, delaySec: 0 };
+
+/** The timing nudge moves in these steps, up to this far either way. */
+export const DELAY_STEP_SEC = 0.5;
+export const MAX_DELAY_SEC = 600;
+
+/**
+ * Frame-rate speed-ups between releases of one film: a 23.976 or 24 fps film released at 25 fps
+ * (PAL) plays 4% faster, so it is shorter by this ratio (or longer, the other way round).
+ */
+const SPEED_RATIOS = [24000 / 1001 / 25, 24 / 25].flatMap((r) => [r, 1 / r]);
+/** Lengths within this share of a speed-up ratio count as that speed-up (trims and logos aside). */
+const SPEED_TOLERANCE = 0.003;
+
+/** The scale for a copy of this length against the reference's: 1 unless it's a frame-rate speed-up. */
+export function speedScale(copySec: number, referenceSec: number): number {
+  if (!(copySec > 0) || !(referenceSec > 0)) return 1;
+  const ratio = copySec / referenceSec;
+  let best = 1;
+  for (const r of SPEED_RATIOS) if (Math.abs(ratio - r) < Math.abs(ratio - best)) best = r;
+  return Math.abs(ratio - best) < SPEED_TOLERANCE ? best : 1;
+}
+
+/** A copy's length gap from the reference after any speed-up, in seconds (positive: longer). */
+export function lengthGap(copySec: number, referenceSec: number, scale: number): number {
+  return copySec - referenceSec * scale;
+}
+
+/** Gaps under this are the same cut, give or take a frame or the container's rounding. */
+export const SAME_LENGTH_SEC = 1;
 
 /** 41:10, or 1:02:03 past an hour. */
 export function formatTime(totalSec: number): string {

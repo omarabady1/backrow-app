@@ -118,6 +118,16 @@ describe("parseClientMessage", () => {
     expect(ok({ type: "stats", stats: null })).toEqual({ type: "stats", stats: null });
   });
 
+  it("accepts a file on the host's PC as the source, and each member's copy", () => {
+    const source = { kind: "file", fileName: "Film.mkv", fileSize: 4e9, durationSec: 7200.5 };
+    expect(ok({ type: "setSource", source, rightsConfirmed: false })).toEqual({ type: "setSource", source, rightsConfirmed: false });
+    expect(ok({ type: "setSource", source: { ...source, durationSec: null }, rightsConfirmed: false })).not.toBeNull();
+    expect(ok({ type: "setSource", source: { ...source, durationSec: -1 }, rightsConfirmed: false })).toBeNull();
+    expect(ok({ type: "copy", copy: { own: true, durationSec: 7204 } })).toEqual({ type: "copy", copy: { own: true, durationSec: 7204 } });
+    expect(ok({ type: "copy", copy: null })).toEqual({ type: "copy", copy: null });
+    expect(ok({ type: "copy", copy: { own: "yes", durationSec: null } })).toBeNull();
+  });
+
   it("drops unknown fields", () => {
     expect(ok({ type: "ping", clientTime: 1, extra: true })).toEqual({ type: "ping", clientTime: 1 });
   });

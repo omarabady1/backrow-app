@@ -4,6 +4,8 @@ import {
   driftCorrection,
   expectedPosition,
   formatTime,
+  lengthGap,
+  speedScale,
   type PlaybackState,
 } from "./playback.js";
 
@@ -64,4 +66,24 @@ it("formats movie times", () => {
   expect(formatTime(0)).toBe("0:00");
   expect(formatTime(2470.9)).toBe("41:10");
   expect(formatTime(3723)).toBe("1:02:03");
+});
+
+describe("speedScale", () => {
+  const film = 7200;
+  it("spots a PAL copy of a 23.976 fps film, either way round", () => {
+    const pal = film * (24000 / 1001 / 25);
+    expect(speedScale(pal, film)).toBeCloseTo(0.95904, 5);
+    expect(speedScale(film, pal)).toBeCloseTo(1 / 0.95904, 4);
+    // A PAL copy that also lost a 10 s logo is still PAL.
+    expect(speedScale(pal - 10, film)).toBeCloseTo(0.95904, 5);
+  });
+  it("leaves copies of one speed alone, even with a few seconds trimmed", () => {
+    expect(speedScale(film - 12, film)).toBe(1);
+    expect(speedScale(film + 4, film)).toBe(1);
+    expect(speedScale(film, 0)).toBe(1);
+  });
+  it("measures the gap left after the speed-up", () => {
+    expect(lengthGap(film + 4, film, 1)).toBe(4);
+    expect(lengthGap(film * 0.96 - 3, film, 0.96)).toBeCloseTo(-3, 6);
+  });
 });

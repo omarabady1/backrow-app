@@ -137,6 +137,16 @@ export class DownloadStore {
     return problem;
   }
 
+  /**
+   * The person watches their own copy instead: delete what was downloaded of this torrent, unless
+   * it was kept (then it stays, as it is).
+   */
+  async discard(infoHash: string): Promise<void> {
+    const entry = this.find(infoHash);
+    if (!entry || entry.inKept || entry.state === "kept") return;
+    await this.remove(infoHash);
+  }
+
   /** Deletes pending downloads nobody answered for. Returns how many were deleted. */
   async sweep(now = Date.now()): Promise<number> {
     const expired = this.data.downloads.filter(
