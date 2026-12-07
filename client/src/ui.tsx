@@ -51,21 +51,21 @@ export function nameColor(id: string): string {
   return `hsl(${hueFor(id)} 70% 82%)`;
 }
 
-/** The two-panel lobby used outside a room: a film still on one side, the task on the other. */
+/** The lobby used outside a room: a film still across the full width, the task on a frosted panel over it. */
 export function Lobby({ children }: { children: ReactNode }) {
   return (
-    <>
+    <div className="lobby-page">
+      <figure className="still">
+        <img src={lobbyStill.src} alt={lobbyStill.alt} />
+        <figcaption title={lobbyStill.copyright}>{lobbyStill.film}</figcaption>
+      </figure>
       <header className="bar">
         <Mark />
       </header>
       <main className="lobby">
-        <figure className="still">
-          <img src={lobbyStill.src} alt={lobbyStill.alt} style={{ objectPosition: lobbyStill.position }} />
-          <figcaption title={lobbyStill.copyright}>{lobbyStill.film}</figcaption>
-        </figure>
         <section className="panel">{children}</section>
       </main>
-    </>
+    </div>
   );
 }
 
