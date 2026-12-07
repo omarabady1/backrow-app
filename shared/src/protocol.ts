@@ -21,6 +21,8 @@ export const MAX_URL_LENGTH = 2048;
 export const MAX_MAGNET_LENGTH = 8192;
 export const MAX_FILE_NAME_LENGTH = 512;
 export const MAX_MEMBERS = 8;
+/** A room stays open this long after the last person leaves, so friends can come back to it. */
+export const ROOM_KEEP_MS = 7 * 24 * 60 * 60_000;
 
 /** Room codes: 6 characters, no look-alikes (0/O, 1/I/L). */
 export const ROOM_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -55,6 +57,8 @@ export type ClientMessage =
   | { type: "setWaitForBuffering"; enabled: boolean }
   | { type: "kick"; memberId: string }
   | { type: "endRoom" }
+  /** This member is leaving for good (not a dropped connection): the room lets them go at once. */
+  | { type: "leave" }
   /** A subtitle file this member downloaded, for anyone in the room to use without downloading it again. */
   | { type: "shareSubtitle"; id: string; language: SubtitleLanguage; release: string; text: string }
   /** Asks the room for a shared subtitle file's text. */
@@ -127,7 +131,8 @@ export interface RoomSettings {
   waitForBuffering: boolean;
 }
 
-export type CloseReason = "kicked" | "ended" | "full" | "badInvite" | "replaced";
+/** gone: no such room (the host ended it, or it was empty for ROOM_KEEP_MS). */
+export type CloseReason = "kicked" | "ended" | "full" | "badInvite" | "replaced" | "gone";
 
 export type ServerMessage =
   | { type: "hello"; protocolVersion: number; serverTime: number }
@@ -316,6 +321,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return id(d.memberId) ? { type: "kick", memberId: d.memberId } : null;
     case "endRoom":
       return { type: "endRoom" };
+    case "leave":
+      return { type: "leave" };
     case "shareSubtitle":
       if (!subtitleId(d.id) || (d.language !== "ar" && d.language !== "en")) return null;
       if (!text(d.release, MAX_RELEASE_LENGTH) || !text(d.text, MAX_SUBTITLE_CHARS)) return null;

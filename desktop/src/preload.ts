@@ -20,6 +20,10 @@ const api: BackRowApi = {
   searchSubtitles: (fileName, file) => ipcRenderer.invoke("searchSubtitles", fileName, file),
   downloadSubtitle: (id) => ipcRenderer.invoke("downloadSubtitle", id),
   addSubtitleFile: (bytes, fileName) => ipcRenderer.invoke("addSubtitleFile", bytes, fileName),
+  sessions: () => ipcRenderer.invoke("sessions"),
+  session: (code) => ipcRenderer.invoke("session", code),
+  saveSession: (session) => ipcRenderer.invoke("saveSession", session),
+  removeSession: (code) => ipcRenderer.invoke("removeSession", code),
   onOpenPath: (listener) => {
     const handler = (_event: unknown, path: unknown) => {
       if (typeof path === "string") listener(path);

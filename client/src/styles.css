@@ -372,3 +372,25 @@ dialog.sheet .helper-steps { margin-top: 16px; }
 .subs-preview .subtitle-large { font-size: 21px; }
 .panel .keep { max-width: 440px; }
 .panel .lede a { color: var(--text); text-underline-offset: 3px; }
+
+/* ---------- leaving, and parties saved on this PC ---------- */
+dialog.leave-sheet { width: min(440px, calc(100% - 32px)); display: none; gap: 14px; }
+dialog.leave-sheet[open] { display: grid; }
+.leave-sheet .lede { color: var(--muted); }
+.leave-sheet .actions { display: flex; gap: 10px; margin-top: 4px; }
+.panel .sessions { display: grid; gap: 10px; max-width: 440px; }
+.sessions h2 { font-size: var(--fs-section); font-weight: 600; }
+.sessions ul { list-style: none; padding: 0; display: grid; gap: 6px; }
+.sessions li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 10px 6px 10px 14px; border-radius: var(--radius-inner); background: var(--raised); }
+.sessions .start-again { display: contents; }
+.sessions .start-again .alert { grid-column: 1 / -1; }
+.session-link { display: grid; gap: 2px; min-width: 0; color: var(--text); text-decoration: none; }
+.session-link b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-link span { font-size: 13px; line-height: 18px; color: var(--faint); }
+.session-link:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.sessions > .btn-text { justify-self: start; padding: 0; }
+.panel .start-again { display: grid; gap: 14px; justify-items: start; }
+.panel .saved-chat { flex: none; background: var(--raised); max-width: 520px; max-height: 46vh; }
+.panel .saved-chat .msgs li:first-child { margin-top: 0; }
+.panel .or:has(.btn-danger)::before, .panel .or:has(.btn-danger)::after { display: none; }
+.panel .or a { color: var(--muted); text-underline-offset: 3px; }

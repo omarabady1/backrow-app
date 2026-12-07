@@ -59,3 +59,8 @@ export function parseInviteLink(link: string): { code: string; token: string | n
     return null;
   }
 }
+
+/** This PC's member id in a room it has been in, or null. */
+export function savedMemberId(code: string): string | null {
+  return localStorage.getItem(`wp.room.${code}.member`);
+}

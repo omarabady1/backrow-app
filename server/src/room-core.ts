@@ -262,6 +262,13 @@ export class RoomCore {
       case "endRoom":
         if (!this.requireHost(member)) return;
         return this.end();
+      case "leave": {
+        const connection = this.members.get(member.id)?.connection;
+        if (connection) this.memberOf.delete(connection);
+        this.remove(member.id);
+        connection?.close();
+        return;
+      }
       case "shareSubtitle": {
         if (!this.playback.source || this.subtitles.some((s) => s.info.id === message.id)) return;
         const { id, language, release, text } = message;
@@ -420,7 +427,15 @@ export class RoomCore {
     this.members.delete(memberId);
     this.setBuffering(entry.member, false);
     this.broadcastMembers();
-    if (this.members.size === 0) this.hooks.onEmpty();
+    if (this.members.size > 0) return;
+    // Nobody is watching: hold the spot, so whoever comes back (days later) starts where they left.
+    if (this.playback.status === "playing" || this.playback.status === "waiting") {
+      this.setPlayback(
+        { status: "paused", positionSec: expectedPosition(this.playback, this.now()) },
+        { kind: "empty", member: null },
+      );
+    }
+    this.hooks.onEmpty();
   }
 
   private reject(connection: Connection, reason: CloseReason): void {

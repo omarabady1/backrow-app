@@ -1,8 +1,15 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { isRoomCode, MAX_NAME_LENGTH, type CreateRoomResponse } from "@backrow/shared";
+import { isRoomCode, MAX_NAME_LENGTH, type SessionSummary } from "@backrow/shared";
 import { parseInviteLink, saveHostKey, saveName, savedName } from "./identity";
-import { api, serverOrigin } from "./desktop";
-import { Lobby } from "./ui";
+import { api } from "./desktop";
+import { movieName } from "./format";
+import { createRoom } from "./roomClient";
+import { canRejoin, rejoinPath, startNeedsRights } from "./sessions";
+import { StartAgain, partyLine } from "./SessionPage";
+import { Icon, Lobby } from "./ui";
+
+/** Home lists this many parties until the person asks for all of them. */
+const SESSIONS_SHOWN = 4;
 
 export function HomePage() {
   // On first launch, the person picks where movies go before anything else.
@@ -78,16 +85,14 @@ function Home() {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
-  async function createRoom(event: FormEvent) {
+  async function startParty(event: FormEvent) {
     event.preventDefault();
     if (!name.trim()) return setError("Pick a name first, so your friends know who's hosting.");
     saveName(name.trim());
     setCreating(true);
     setError(null);
     try {
-      const res = await fetch(`${serverOrigin}/api/rooms`, { method: "POST" });
-      if (!res.ok) throw new Error(`Server said ${res.status}`);
-      const room = (await res.json()) as CreateRoomResponse;
+      const room = await createRoom();
       saveHostKey(room.code, room.hostKey);
       location.assign(`/r/${room.code}#t=${room.inviteToken}`);
     } catch (e) {
@@ -116,7 +121,7 @@ function Home() {
         </p>
       </div>
 
-      <form onSubmit={createRoom}>
+      <form onSubmit={startParty}>
         <div className="field">
           <label htmlFor="name">Your name</label>
           <input
@@ -160,9 +165,60 @@ function Home() {
           {error}
         </p>
       )}
+      <PastSessions />
       <p className="or">
         <a href="/downloads">Downloads and settings</a>
       </p>
     </Lobby>
+  );
+}
+
+/** The parties this PC was in, newest first: rejoin one that's open, or start a closed one again. */
+function PastSessions() {
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    api().sessions().then(setSessions, () => undefined);
+  }, []);
+  if (sessions.length === 0) return null;
+
+  const remove = async (session: SessionSummary) => {
+    if (!confirm("Remove this party and its saved chat from this PC?")) return;
+    await api().removeSession(session.code);
+    setSessions((list) => list.filter((s) => s.code !== session.code));
+  };
+  return (
+    <section className="sessions" aria-labelledby="sessions-title">
+      <h2 id="sessions-title">Your parties</h2>
+      <ul>
+        {(all ? sessions : sessions.slice(0, SESSIONS_SHOWN)).map((s) => (
+          <li key={s.code}>
+            <a className="session-link" href={`/s/${s.code}`} title="See the chat">
+              <b>{movieName(s.source) ?? "No movie yet"}</b>
+              <span className="num">{partyLine(s)}</span>
+            </a>
+            {canRejoin(s) ? (
+              <a className="btn btn-out" href={rejoinPath(s)}>
+                Rejoin
+              </a>
+            ) : startNeedsRights(s) ? (
+              <a className="btn btn-out" href={`/s/${s.code}`}>
+                Start again
+              </a>
+            ) : (
+              s.source && <StartAgain session={s} small />
+            )}
+            <button className="icon-btn" aria-label="Remove from this PC" title="Remove from this PC" onClick={() => void remove(s)}>
+              {Icon.close}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!all && sessions.length > SESSIONS_SHOWN && (
+        <button className="btn btn-text" onClick={() => setAll(true)}>
+          Show all {sessions.length}
+        </button>
+      )}
+    </section>
   );
 }

@@ -17,10 +17,13 @@ import { useVideoSync } from "./useVideoSync";
 import { useSeekFeedback } from "./useSeekFeedback";
 import { useTorrentSource, type TorrentSourceState } from "./useTorrentSource";
 import { HostTools } from "./HostTools";
+import { ChatLog } from "./ChatLog";
+import { useBackButton } from "./backButton";
+import { useSessionRecorder, useStartAgain } from "./sessions";
 import { DownloadCard } from "./DownloadCard";
 import { backrow } from "./desktop";
 import { Player, type PlayerMedia } from "./player";
-import { formatBytes, formatSpeed } from "./format";
+import { formatBytes, formatSpeed, movieName, sourceTitle } from "./format";
 import { Avatar, Icon, Lobby, Mark, nameColor } from "./ui";
 import { isSound, useMovieSubtitles, useStored, useSubtitleStyle, type Sound, type SubtitleChoice } from "./prefs";
 import {
@@ -65,6 +68,10 @@ const CLOSED: Record<CloseReason, { title: string; text: string }> = {
     text: "The invite link isn't valid, or the party has already ended. Ask the host for a fresh link.",
   },
   replaced: { title: "You're watching in another tab", text: "This room is open in another tab, so this one stepped aside." },
+  gone: {
+    title: "This party has closed",
+    text: "The host ended it, or nobody was in it for a week. Ask the host for a fresh link, or start a new party.",
+  },
 };
 
 export function RoomPage({ code, tokenFromLink }: { code: string; tokenFromLink: string | null }) {
@@ -169,6 +176,8 @@ function Room({
   );
   const { autoplayBlocked, unblock } = useVideoSync(player, client, playback, media);
   const { pendingSec, loading, seekStarted } = useSeekFeedback(player, playback, client);
+  const saveSession = useSessionRecorder(code, identity.inviteToken, room, client);
+  useStartAgain(code, room, client);
 
   // This person's own sound and subtitles; none of it reaches the room.
   const [sound, setSound] = useStored<Sound>("backrow.sound", { volume: 1, muted: false }, isSound);
@@ -390,6 +399,31 @@ function Room({
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // Back steps out of whatever is open, one thing at a time, and only then asks about leaving.
+  const leaveSheet = useRef<HTMLDialogElement>(null);
+  const [leaving, setLeaving] = useState(false);
+  useBackButton(() => {
+    if (room.closedReason) return location.assign("/");
+    const sheet = document.querySelector<HTMLDialogElement>("dialog[open]");
+    if (sheet) return sheet.close();
+    if (menuOpen) return setMenuOpen(false);
+    if (chatOpen) return setChatOpen(false);
+    if (document.fullscreenElement) return void document.exitFullscreen();
+    leaveSheet.current?.showModal();
+  });
+  const leave = async () => {
+    setLeaving(true);
+    await saveSession();
+    await client.leave();
+    location.assign("/");
+  };
+
+  // A room that has gone: what this PC saved of it, if anything, shows instead.
+  useEffect(() => {
+    if (room.closedReason !== "gone" || !backrow) return;
+    void backrow.session(code).then((saved) => saved && location.replace(`/s/${code}`), () => undefined);
+  }, [room.closedReason, code]);
+
   if (room.closedReason) {
     const closed = CLOSED[room.closedReason];
     return (
@@ -416,7 +450,7 @@ function Room({
   return (
     <>
       <header className="bar">
-        <Mark />
+        <Mark onClick={() => leaveSheet.current?.showModal()} />
         <div className="crumb">
           <span className="slash" aria-hidden="true">
             /
@@ -433,6 +467,9 @@ function Room({
             </button>
           )}
           <CopyInvite code={code} token={identity.inviteToken} />
+          <button className="btn btn-text" onClick={() => leaveSheet.current?.showModal()}>
+            Leave
+          </button>
         </div>
       </header>
 
@@ -559,6 +596,23 @@ function Room({
         </p>
       )}
 
+      <dialog className="sheet leave-sheet" ref={leaveSheet} aria-labelledby="leave-title">
+        <h2 id="leave-title">Leave the party?</h2>
+        <p className="lede">
+          {room.isHost
+            ? "The party stays open for a week after everyone goes, and you can come back to it from Home. To close it for everyone, end it in Host tools."
+            : "Everyone else keeps watching. You can rejoin from Home while the party is open."}
+        </p>
+        <div className="actions">
+          <button className="btn btn-pri" disabled={leaving} onClick={() => void leave()}>
+            {leaving ? "Leaving…" : "Leave"}
+          </button>
+          <button className="btn btn-out" disabled={leaving} onClick={() => leaveSheet.current?.close()}>
+            Stay
+          </button>
+        </div>
+      </dialog>
+
       {room.isHost && (
         <dialog className="sheet" ref={hostSheet} aria-labelledby="host-title">
           <button className="icon-btn sheet-close" aria-label="Close" onClick={() => hostSheet.current?.close()}>
@@ -573,18 +627,6 @@ function Room({
       )}
     </>
   );
-}
-
-function sourceTitle(source: PlaybackSource | null): { name: string; meta: string } | null {
-  if (!source) return null;
-  if (source.kind === "torrent") return { name: source.fileName, meta: `${formatBytes(source.fileSize)} · torrent` };
-  let file = source.url;
-  try {
-    file = decodeURIComponent(new URL(source.url).pathname.split("/").pop() || source.url);
-  } catch {
-    /* keep the raw url */
-  }
-  return { name: file, meta: "direct link" };
 }
 
 function Connection({ room }: { room: RoomSnapshot }) {
@@ -955,6 +997,8 @@ function describe(action: LastAction): [string | null, string] {
       return [null, `Waiting for ${who} to catch up`];
     case "resume":
       return [null, "Everyone's caught up, playing"];
+    case "empty":
+      return [null, `Paused at ${at} when everyone left`];
   }
 }
 
@@ -1097,24 +1141,7 @@ function Chat({
       {messages.length === 0 ? (
         <p className="empty">No messages yet. Everything you send is stamped with the scene it's about.</p>
       ) : (
-        <ul className="msgs" ref={list}>
-          {messages.map((m) => (
-            <li key={m.id}>
-              <Avatar id={m.memberId} name={m.name} />
-              <div className="meta">
-                <b style={{ color: nameColor(m.memberId) }}>{m.name}</b>
-                {canJump ? (
-                  <button className="stamp num" title="Take everyone to this moment" onClick={() => onJump(m.movieTimeSec)}>
-                    {formatTime(m.movieTimeSec)}
-                  </button>
-                ) : (
-                  <span className="stamp num">{formatTime(m.movieTimeSec)}</span>
-                )}
-              </div>
-              <p>{m.text}</p>
-            </li>
-          ))}
-        </ul>
+        <ChatLog messages={messages} ref={list} onJump={canJump ? onJump : null} />
       )}
       <form className="compose" onSubmit={submit}>
         <div className="joined">
@@ -1171,7 +1198,7 @@ function ChatFloat({ message, now }: { message: ChatMessage; now: () => number }
 
 /** What the night added up to, from the room as it was when it closed. */
 function Recap({ room }: { room: RoomSnapshot }) {
-  const title = sourceTitle(room.playback?.source ?? null);
+  const title = movieName(room.playback?.source ?? null);
   const people = room.members.length;
   const messages = room.chat.length;
   return (
@@ -1179,7 +1206,7 @@ function Recap({ room }: { room: RoomSnapshot }) {
       {title && (
         <li>
           <span>Tonight's screening</span>
-          <b>{title.name.replace(/\.[a-z0-9]+(\.[a-z0-9]+)*$/i, "").replace(/[_.]+/g, " ")}</b>
+          <b>{title}</b>
         </li>
       )}
       <li>

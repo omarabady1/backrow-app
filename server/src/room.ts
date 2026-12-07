@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { MAX_SUBTITLE_MESSAGE_BYTES } from "@backrow/shared";
-import type { ChatMessage } from "@backrow/shared";
+import { MAX_SUBTITLE_MESSAGE_BYTES, ROOM_KEEP_MS } from "@backrow/shared";
+import type { ChatMessage, ServerMessage } from "@backrow/shared";
 import {
   RoomCore,
   type Connection,
@@ -8,8 +8,6 @@ import {
   type SavedRoomState,
 } from "./room-core.js";
 
-/** How long an empty room stays joinable before it is deleted. */
-export const EMPTY_ROOM_TTL_MS = 10 * 60_000;
 
 const chatKey = (id: number) => `chat:${String(id).padStart(10, "0")}`;
 
@@ -26,7 +24,7 @@ export class Room extends DurableObject {
   async init(secrets: RoomSecrets): Promise<boolean> {
     if (await this.ctx.storage.get("secrets")) return false;
     await this.ctx.storage.put("secrets", secrets);
-    await this.ctx.storage.setAlarm(Date.now() + EMPTY_ROOM_TTL_MS);
+    await this.ctx.storage.setAlarm(Date.now() + ROOM_KEEP_MS);
     return true;
   }
 
@@ -35,10 +33,15 @@ export class Room extends DurableObject {
       return new Response("Expected a WebSocket", { status: 426 });
     }
     const core = await this.loadCore();
-    if (!core) return new Response("Room not found", { status: 404 });
-
     const { 0: client, 1: socket } = new WebSocketPair();
     socket.accept();
+    if (!core) {
+      // Ended, or empty too long. Saying so (rather than refusing the socket) lets the app stop
+      // trying and show what it saved of the party.
+      socket.send(JSON.stringify({ type: "closed", reason: "gone" } satisfies ServerMessage));
+      socket.close(1000);
+      return new Response(null, { status: 101, webSocket: client });
+    }
     const connection: Connection = {
       send: (message) => {
         try {
@@ -63,7 +66,7 @@ export class Room extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** Deletes the room once it has been empty for EMPTY_ROOM_TTL_MS. */
+  /** Deletes the room once it has been empty for ROOM_KEEP_MS. */
   async alarm(): Promise<void> {
     if (this.core && this.core.memberCount > 0) return;
     await this.destroy();
@@ -81,7 +84,7 @@ export class Room extends DurableObject {
       secrets,
       {
         onActive: () => void storage.deleteAlarm(),
-        onEmpty: () => void storage.setAlarm(Date.now() + EMPTY_ROOM_TTL_MS),
+        onEmpty: () => void storage.setAlarm(Date.now() + ROOM_KEEP_MS),
         onEnded: () => void this.destroy(),
         save: (saved) => void storage.put("state", saved),
         saveChat: (message, droppedId) => {

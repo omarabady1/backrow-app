@@ -292,6 +292,31 @@ describe("leaving and reconnecting", () => {
     expect(hooks.onEmpty).toHaveBeenCalledOnce();
   });
 
+  it("lets someone who leaves go at once, without the grace period", () => {
+    const { host, friend } = roomWithVideo();
+    send(friend, { type: "leave" });
+    expect(friend.closed).toBe(true);
+    expect(host.last("members")?.members.map((m) => m.name)).toEqual(["Omar"]);
+    room.disconnect(friend);
+    expect(room.memberCount).toBe(1);
+  });
+
+  it("pauses at the spot when the last person leaves, so they come back to it", () => {
+    const { host, friend } = roomWithVideo();
+    send(host, { type: "play", positionSec: 60, baseVersion: playback(host)!.version });
+    send(friend, { type: "leave" });
+    now += 30_000;
+    send(host, { type: "leave" });
+    const saved = hooks.save.mock.lastCall![0].playback;
+    expect(saved.status).toBe("paused");
+    expect(saved.positionSec).toBe(90);
+    expect(saved.lastAction?.kind).toBe("empty");
+    expect(hooks.onEmpty).toHaveBeenCalledOnce();
+
+    const back = join("friend_member", "Sara");
+    expect(playback(back)).toMatchObject({ status: "paused", positionSec: 90 });
+  });
+
   it("closes the older socket when the same member connects again", () => {
     const { friend } = roomWithVideo();
     join("friend_member", "Sara");

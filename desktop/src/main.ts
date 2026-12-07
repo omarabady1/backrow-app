@@ -9,6 +9,7 @@ import { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
 import { findFfmpeg } from "./ffmpeg.js";
 import { Loopback } from "./loopback.js";
+import { SessionStore } from "./sessions.js";
 import { DownloadStore } from "./store.js";
 import { EmbeddedSubtitles, OpenSubtitles } from "./subtitles.js";
 import { TorrentEngine } from "./torrents.js";
@@ -93,6 +94,7 @@ async function main(): Promise<void> {
     dataDir,
     process.env.BACKROW_DATA_DIR ? join(dataDir, "Movies") : join(app.getPath("videos"), "BackRow"),
   );
+  const sessions = await SessionStore.open(dataDir);
   const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`));
   const loopback = new Loopback(engine);
   await loopback.start();
@@ -210,6 +212,11 @@ async function main(): Promise<void> {
     return settings;
   });
 
+  handle("sessions", () => sessions.list());
+  handle("session", (code: unknown) => sessions.get(String(code)));
+  handle("saveSession", (session: unknown) => sessions.save(session));
+  handle("removeSession", (code: unknown) => sessions.remove(String(code)));
+
   window = createWindow(deepLinkFrom(process.argv) ?? "/");
   window.on("closed", () => (window = null));
 
@@ -279,6 +286,9 @@ function createWindow(path: string): BrowserWindow {
       if (url.startsWith("https://")) void shell.openExternal(url);
     }
   });
+  // The app has no browser history: each screen says what the mouse's back button does there
+  // (client/src/backButton.ts), so it can never drop someone out of a room or back into one.
+  window.webContents.on("did-navigate", () => window.webContents.navigationHistory.clear());
   if (!app.isPackaged) {
     window.webContents.on("before-input-event", (_event, input) => {
       if (input.type === "keyDown" && input.key === "F12") window.webContents.toggleDevTools();

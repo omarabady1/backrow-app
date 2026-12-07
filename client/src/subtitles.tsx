@@ -427,6 +427,8 @@ export function SubtitleMenu({
       }
     };
     const onDown = (e: PointerEvent) => {
+      // The mouse's back button closes the menu by itself (backButton.ts), one step at a time.
+      if (e.button === 3 || e.button === 4) return;
       const el = e.target as Element;
       if (!ref.current?.contains(el) && !el.closest("[data-subtitle-toggle]")) onClose();
     };

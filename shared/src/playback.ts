@@ -2,7 +2,8 @@
 
 export type PlaybackStatus = "idle" | "playing" | "paused" | "waiting";
 
-export type ActionKind = "play" | "pause" | "seek" | "stop" | "source" | "wait" | "resume";
+/** empty: the room paused itself when the last person left. */
+export type ActionKind = "play" | "pause" | "seek" | "stop" | "source" | "wait" | "resume" | "empty";
 
 export interface LastAction {
   kind: ActionKind;

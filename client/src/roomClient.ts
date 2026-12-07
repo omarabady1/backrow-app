@@ -3,6 +3,7 @@ import {
   parseServerMessage,
   type ChatMessage,
   type ClientMessage,
+  type CreateRoomResponse,
   type CloseReason,
   type Member,
   type PlaybackState,
@@ -34,6 +35,8 @@ export interface RoomSnapshot {
 }
 
 const PING_INTERVAL_MS = 10_000;
+/** Leaving waits this long at most for the room to let go. */
+const LEAVE_TIMEOUT_MS = 1500;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 /** Give up on the room's copy of a subtitle after this long (the app downloads it instead). */
 const SUBTITLE_TIMEOUT_MS = 15_000;
@@ -83,6 +86,28 @@ export class RoomClient {
     this.clearTimers();
     this.socket?.close();
     this.socket = null;
+  }
+
+  /** Leaves for good: the room lets this member go at once (no grace period), then the socket closes. */
+  leave(): Promise<void> {
+    const socket = this.socket;
+    this.stopped = true;
+    this.clearTimers();
+    this.socket = null;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      socket?.close();
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const done = () => {
+        window.clearTimeout(timer);
+        socket.close();
+        resolve();
+      };
+      const timer = window.setTimeout(done, LEAVE_TIMEOUT_MS);
+      socket.addEventListener("close", done);
+      socket.send(JSON.stringify({ type: "leave" } satisfies ClientMessage));
+    });
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -216,4 +241,11 @@ export class RoomClient {
     }
     this.timers = [];
   }
+}
+
+/** Opens a new room on the server. The caller is its host: the host key is in the answer. */
+export async function createRoom(): Promise<CreateRoomResponse> {
+  const res = await fetch(`${serverOrigin}/api/rooms`, { method: "POST" });
+  if (!res.ok) throw new Error(`Server said ${res.status}`);
+  return (await res.json()) as CreateRoomResponse;
 }

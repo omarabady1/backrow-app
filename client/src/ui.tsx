@@ -1,9 +1,21 @@
 import type { ReactNode } from "react";
 
 /** The BackRow mark: the screen in red, a front row in grey, and the back row lit. */
-export function Mark() {
+/** The logo, which goes home; onClick takes its place where leaving needs asking first. */
+export function Mark({ onClick }: { onClick?: () => void } = {}) {
   return (
-    <a className="mark" href="/" aria-label="BackRow, home">
+    <a
+      className="mark"
+      href="/"
+      aria-label="BackRow, home"
+      onClick={
+        onClick &&
+        ((e) => {
+          e.preventDefault();
+          onClick();
+        })
+      }
+    >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <rect x="2" y="2" width="20" height="7" rx="2" fill="var(--accent)" />
         <rect x="3" y="12" width="5" height="4" rx="1.5" fill="#555" />

@@ -1,6 +1,9 @@
 // The BackRow desktop app: what its window can ask the app for (window.backrow), and the
 // app:// addresses its video player reads from.
 
+import type { PlaybackSource } from "./playback.js";
+import type { ChatMessage } from "./protocol.js";
+
 /** The room server. The desktop app talks to it from its own app:// origin. */
 export const SERVER_ORIGIN = "https://backrow.omarabady44.workers.dev";
 /** The app's window is served from here, by the app itself. */
@@ -144,6 +147,32 @@ export interface SubtitleResult {
   matchesFile: boolean;
 }
 
+/** A party this PC was in, kept so its chat can be read later and the party rejoined or started again. */
+export interface SavedSession {
+  code: string;
+  /** The room's invite token, to rejoin while the room is open. */
+  inviteToken: string;
+  /** This PC hosted the party. */
+  hosted: boolean;
+  /** When this PC first joined, and when it was last in the room (ms). */
+  firstJoinedAt: number;
+  lastSeenAt: number;
+  /** open: the room may still be there (see ROOM_KEEP_MS); closed: the host ended it, or it's gone. */
+  state: "open" | "closed";
+  source: PlaybackSource | null;
+  /** Where the movie was when this PC last saw it. */
+  positionSec: number;
+  /** Everyone who was in the room while this PC was. */
+  people: { id: string; name: string }[];
+  chat: ChatMessage[];
+}
+
+/** A saved session for the list on Home: everything but the chat itself. */
+export type SessionSummary = Omit<SavedSession, "chat"> & { messages: number };
+
+/** The most sessions a PC keeps; the oldest go first. */
+export const MAX_SAVED_SESSIONS = 50;
+
 /**
  * window.backrow: what the app's window can ask the app to do. Every call runs in the app's
  * main process; errors come back as rejected promises with a readable message.
@@ -181,6 +210,12 @@ export interface BackRowApi {
   downloadSubtitle(id: string): Promise<string>;
   /** Keeps a subtitle file (.srt or .vtt) from this PC; downloadSubtitle(id) then reads it back. */
   addSubtitleFile(bytes: Uint8Array, fileName: string): Promise<AddedSubtitle>;
+  /** The parties this PC was in, newest first. */
+  sessions(): Promise<SessionSummary[]>;
+  /** One saved party with its chat; null if this PC has none for that room. */
+  session(code: string): Promise<SavedSession | null>;
+  saveSession(session: SavedSession): Promise<void>;
+  removeSession(code: string): Promise<void>;
   /** Invite links opened while the app runs (backrow://…) arrive here, as app paths like /r/CODE#t=…. */
   onOpenPath(listener: (path: string) => void): () => void;
 }
