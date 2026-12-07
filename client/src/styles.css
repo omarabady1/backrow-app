@@ -286,8 +286,9 @@ dialog.sheet form { margin-top: 16px; display: grid; gap: 12px; }
 
 /* ---------- lobby (home, take a seat, end of party): 1440 - 2×22 = 1396 = 1fr + 14 + 1fr ---------- */
 .lobby { display: grid; grid-template-columns: 7fr 5fr; gap: var(--gap); padding: 0 var(--pad) var(--pad); min-height: calc(100vh - var(--bar)); }
-.still { position: relative; border-radius: var(--radius-card); overflow: hidden; background: var(--surface); min-height: 420px; }
-.still img { position: absolute; left: 0; top: -4%; width: 100%; height: 108%; object-fit: cover; object-position: 50% 50%; animation: drift 40s ease-in-out infinite alternate; }
+/* One screen tall and pinned while the panel scrolls, so a long panel never stretches (and blurs) the still or pushes its caption off screen. */
+.still { position: sticky; top: var(--bar); align-self: start; height: calc(100vh - var(--bar) - var(--pad)); min-height: 420px; border-radius: var(--radius-card); overflow: hidden; background: var(--surface); }
+.still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; animation: drift 40s ease-in-out infinite alternate; }
 @keyframes drift { to { transform: scale(1.05); } }
 .still figcaption { position: absolute; left: 18px; bottom: 16px; font-size: var(--fs-small); color: #d0d0d0; background: rgba(0, 0, 0, 0.6); padding: 4px 10px; border-radius: 999px; }
 .panel { background: var(--surface); border-radius: var(--radius-card); padding: 56px clamp(24px, 6vw, 88px); display: flex; flex-direction: column; justify-content: center; gap: 28px; }
@@ -307,7 +308,7 @@ dialog.sheet form { margin-top: 16px; display: grid; gap: 12px; }
   .now-showing { display: none; }
   .chat { min-height: 440px; }
   .lobby { grid-template-columns: 1fr; padding: 0 16px 16px; }
-  .still { min-height: 0; aspect-ratio: 16 / 9; }
+  .still { position: relative; height: auto; min-height: 0; aspect-ratio: 16 / 9; }
   .panel { padding: 32px 22px; }
 }
 @media (max-width: 640px) {
