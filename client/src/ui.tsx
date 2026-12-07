@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { lobbyStill } from "./stills";
 
 /** The BackRow mark: the screen in red, a front row in grey, and the back row lit. */
 /** The logo, which goes home; onClick takes its place where leaving needs asking first. */
@@ -59,8 +60,12 @@ export function Lobby({ children }: { children: ReactNode }) {
       </header>
       <main className="lobby">
         <figure className="still">
-          <img src="/still.jpg" alt="Overhead shot of two people lying side by side on a frozen cracked lake, one pointing up at the sky" />
-          <figcaption>Eternal Sunshine of the Spotless Mind (2004)</figcaption>
+          <img src={lobbyStill.src} alt={lobbyStill.alt} style={{ objectPosition: lobbyStill.position }} />
+          <figcaption>
+            <a href={lobbyStill.source} target="_blank" rel="noreferrer">
+              {lobbyStill.film}, public domain
+            </a>
+          </figcaption>
         </figure>
         <section className="panel">{children}</section>
       </main>
