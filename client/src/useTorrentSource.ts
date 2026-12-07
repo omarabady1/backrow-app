@@ -16,11 +16,16 @@ const STATS_INTERVAL_MS = 2000;
 /** Reading an MKV's details waits on the torrent; each try runs until the app gives up on it. */
 const READ_RETRY_MS = 3000;
 const READ_GIVE_UP_MS = 20 * 60_000;
+/** A magnet link needs the file list from someone sharing it; each try waits 90 s, and the app keeps trying this long. */
+const FIND_GIVE_UP_MS = 15 * 60_000;
 
 export type TorrentSourceState =
   | { status: "none" }
-  /** reading: joined the torrent; waiting for enough of the file to work out how to play it. */
-  | { status: "preparing"; reading: boolean }
+  /**
+   * reading: joined the torrent; waiting for enough of the file to work out how to play it.
+   * stillLooking: a try to find people sharing it timed out, and the app is trying again.
+   */
+  | { status: "preparing"; reading: boolean; stillLooking: boolean }
   /** info is null when FFmpeg couldn't read the file (it then plays as it is). */
   | { status: "ready"; media: PlayerMedia; info: MediaInfo | null }
   | { status: "error"; error: string };
@@ -44,12 +49,25 @@ export function useTorrentSource(source: PlaybackSource | null, client: RoomClie
     let cancelled = false;
     let statsTimer: number | undefined;
     // These updates come from the app's answers, so set them outside the effect's own run.
-    Promise.resolve().then(() => !cancelled && setState({ status: "preparing", reading: false }));
+    Promise.resolve().then(() => !cancelled && setState({ status: "preparing", reading: false, stillLooking: false }));
 
     (async () => {
-      await api.addTorrent(magnet);
+      const started = Date.now();
+      for (;;) {
+        try {
+          await api.addTorrent(magnet);
+          break;
+        } catch (error) {
+          // Friends join by magnet link, which needs the file list from someone sharing the movie.
+          // That can take longer than one try on a quiet torrent, so keep looking.
+          const notFound = error instanceof Error && error.message.includes("Couldn't find anyone sharing");
+          if (cancelled) return;
+          if (!notFound || Date.now() - started > FIND_GIVE_UP_MS) throw error;
+          setState({ status: "preparing", reading: false, stillLooking: true });
+        }
+      }
       if (cancelled) return;
-      setState({ status: "preparing", reading: true });
+      setState({ status: "preparing", reading: true, stillLooking: false });
       // From here the room sees how far this download is, also while the file is being read.
       statsTimer = window.setInterval(() => {
         api.fileStatus(infoHash, fileIndex).then(

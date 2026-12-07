@@ -27,6 +27,8 @@ declare module "webtorrent" {
     readonly numPeers: number;
     /** Web seeds: servers that host the files over HTTP. */
     readonly urlList: string[];
+    /** The .torrent file's bytes, once the file list is known. */
+    readonly torrentFile: Uint8Array | null;
     /** Stops connecting to new peers (connected ones carry on). */
     pause(): void;
     resume(): void;
@@ -37,6 +39,8 @@ declare module "webtorrent" {
   export interface AddOptions {
     path?: string;
     deselect?: boolean;
+    /** Trackers to use on top of the torrent's own. */
+    announce?: string[];
   }
 
   export default class WebTorrent extends EventEmitter {
@@ -45,7 +49,7 @@ declare module "webtorrent" {
     readonly torrents: Torrent[];
     add(torrentId: string | Uint8Array, opts?: AddOptions): Torrent;
     get(torrentId: string): Promise<Torrent | null>;
-    remove(torrentId: string, opts?: { destroyStore?: boolean }): Promise<void>;
+    remove(torrentId: string | Torrent, opts?: { destroyStore?: boolean }): Promise<void>;
     throttleUpload(rate: number): void;
     /** Bytes a second; 0 stops downloading, -1 is no limit. */
     throttleDownload(rate: number): void;

@@ -488,7 +488,9 @@ function Room({
 
         <aside className="side">
           <People room={room} client={client} code={code} token={identity.inviteToken} />
-          {source?.kind === "torrent" && <DownloadCard infoHash={source.infoHash} fileIndex={source.fileIndex} />}
+          {source?.kind === "torrent" && (torrent.status === "ready" || (torrent.status === "preparing" && torrent.reading)) && (
+            <DownloadCard infoHash={source.infoHash} fileIndex={source.fileIndex} />
+          )}
           <Chat
             client={client}
             messages={room.chat}
@@ -604,11 +606,13 @@ function ScreenOverlay({
   if (source.kind === "torrent" && torrent.status === "preparing") {
     return (
       <div className="over">
-        <h2>{torrent.reading ? "Getting your copy ready" : "Finding your copy"}</h2>
+        <h2>{torrent.reading ? "Getting your copy ready" : torrent.stillLooking ? "Still looking for people sharing it" : "Finding your copy"}</h2>
         <p>
           {torrent.reading
             ? "Downloading the parts of the file the player needs first. On a torrent with few people sharing it, this can take a few minutes."
-            : `Connecting to ${source.fileName} (${formatBytes(source.fileSize)}). It downloads to your PC while you watch.`}
+            : torrent.stillLooking
+              ? "Nobody sharing this movie has answered yet. BackRow keeps trying, and it starts as soon as someone does."
+              : `Connecting to ${source.fileName} (${formatBytes(source.fileSize)}). It downloads to your PC while you watch.`}
         </p>
       </div>
     );

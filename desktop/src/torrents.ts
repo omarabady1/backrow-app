@@ -1,4 +1,5 @@
-import { extname } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { extname, join } from "node:path";
 import parseRange from "range-parser";
 import WebTorrent, { type Torrent, type TorrentFile } from "webtorrent";
 import parseTorrent, { toMagnetURI, type ParsedTorrent } from "parse-torrent";
@@ -76,11 +77,23 @@ export class TorrentEngine {
     } catch {
       throw new HttpError(400, "That isn't a valid magnet link or .torrent file");
     }
+    // A magnet link needs peers to send the file list; once one has, it's kept here, so opening
+    // the same movie again (or after a restart) starts at once, even with nobody answering yet.
+    const known = typeof source === "string" ? await this.savedMetadata(parsed.infoHash) : null;
     const torrent =
       (await this.client.get(parsed.infoHash)) ??
-      this.client.add(source, { path: this.store.downloadDir(parsed.infoHash), deselect: true });
-    await this.whenReady(torrent);
+      this.client.add(known ?? source, {
+        path: this.store.downloadDir(parsed.infoHash),
+        deselect: true,
+        announce: parsed.announce ?? [],
+      });
+    await this.whenReady(torrent, () => {
+      // Give up on this torrent only, never a later copy of it added again under the same hash
+      // (that one may be playing). Keep any files: a kept movie, or an earlier party's download.
+      this.client.remove(torrent, { destroyStore: false }).catch(() => undefined);
+    });
     if (this.paused) this.applyPause(torrent);
+    if (!known) await this.saveMetadata(torrent);
     await this.store.markActive(torrent.infoHash, torrent.name);
     this.touch(torrent.infoHash);
     return {
@@ -215,16 +228,39 @@ export class TorrentEngine {
     return { torrent, file };
   }
 
+  private metadataPath(infoHash: string): string {
+    return join(this.store.dataDir, "torrents", `${infoHash}.torrent`);
+  }
+
+  private async savedMetadata(infoHash: string): Promise<Uint8Array | null> {
+    try {
+      return await readFile(this.metadataPath(infoHash));
+    } catch {
+      return null;
+    }
+  }
+
+  private async saveMetadata(torrent: Torrent): Promise<void> {
+    if (!torrent.torrentFile) return;
+    try {
+      await mkdir(join(this.store.dataDir, "torrents"), { recursive: true });
+      await writeFile(this.metadataPath(torrent.infoHash), torrent.torrentFile);
+    } catch {
+      // Only a shortcut for next time; the magnet link still works without it.
+    }
+  }
+
   private touch(infoHash: string): void {
     this.lastUsed.set(infoHash, Date.now());
   }
 
-  private whenReady(torrent: Torrent): Promise<void> {
+  /** Waits for a torrent's file list; only add() gives up on the torrent itself when it never comes. */
+  private whenReady(torrent: Torrent, onTimeout?: () => void): Promise<void> {
     if (torrent.ready) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         cleanup();
-        void this.client.remove(torrent.infoHash, { destroyStore: true });
+        onTimeout?.();
         reject(new HttpError(504, "Couldn't find anyone sharing this torrent. Check it has seeders."));
       }, METADATA_TIMEOUT_MS);
       const onReady = () => {
