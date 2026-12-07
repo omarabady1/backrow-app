@@ -120,6 +120,11 @@ export const Icon = {
       <path d="M7 12.5h4M13.5 12.5H17M7 15.5h7" />
     </svg>
   ),
+  chat: (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
+    </svg>
+  ),
   minus: (
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M6 12h12" />

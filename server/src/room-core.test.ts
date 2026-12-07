@@ -373,6 +373,20 @@ describe("shared subtitles", () => {
     expect(friend.last("subtitlePick")?.subtitlePick).toBeNull();
   });
 
+  it("sends the host's subtitle timing to everyone, now and on joining, and clears it with a new movie", () => {
+    const host = join("member_host", "Omar", true);
+    const friend = join("member_sara", "Sara");
+    setUrl(host, URL_A);
+    send(friend, { type: "shiftSubtitles", offsetSec: 1 });
+    expect(friend.last("error")?.message).toMatch(/host/);
+    send(host, { type: "shiftSubtitles", offsetSec: -1.5 });
+    expect(friend.last("subtitleShift")?.subtitleShift).toEqual({ offsetSec: -1.5, n: 1 });
+    const late = join("member_late", "Late");
+    expect(late.last("joined")?.subtitleShift).toEqual({ offsetSec: -1.5, n: 1 });
+    setUrl(host, "https://example.com/b.mp4");
+    expect(friend.last("subtitleShift")?.subtitleShift).toBeNull();
+  });
+
   it("starts each new movie with none, and ignores shares with no movie", () => {
     const host = join("member_host", "Omar", true);
     send(host, share("1"));

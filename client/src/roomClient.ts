@@ -7,6 +7,7 @@ import {
   type Member,
   type PlaybackState,
   type HostSubtitlePick,
+  type HostSubtitleShift,
   type RoomSettings,
   type SharedSubtitle,
 } from "@backrow/shared";
@@ -25,6 +26,8 @@ export interface RoomSnapshot {
   subtitles: SharedSubtitle[];
   /** The host's subtitles, which this app turns on too (unless this is the host). */
   subtitlePick: HostSubtitlePick | null;
+  /** The host's subtitle timing, which this app uses too (unless this is the host). */
+  subtitleShift: HostSubtitleShift | null;
   closedReason: CloseReason | null;
   error: string | null;
   roundTripMs: number | null;
@@ -59,6 +62,7 @@ export class RoomClient {
     settings: { waitForBuffering: true },
     subtitles: [],
     subtitlePick: null,
+    subtitleShift: null,
     closedReason: null,
     error: null,
     roundTripMs: null,
@@ -158,6 +162,7 @@ export class RoomClient {
             settings: message.settings,
             subtitles: message.subtitles ?? [],
             subtitlePick: message.subtitlePick ?? null,
+            subtitleShift: message.subtitleShift ?? null,
           });
         case "state":
           return this.update({ playback: message.playback });
@@ -171,6 +176,8 @@ export class RoomClient {
           return this.update({ subtitles: message.subtitles });
         case "subtitlePick":
           return this.update({ subtitlePick: message.subtitlePick });
+        case "subtitleShift":
+          return this.update({ subtitleShift: message.subtitleShift });
         case "subtitle":
           for (const waiter of this.subtitleWaiters.get(message.id) ?? []) waiter(message.text);
           return;

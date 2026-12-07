@@ -39,6 +39,9 @@ describe("parseClientMessage: shared subtitles", () => {
       type: "pickSubtitle",
       pick: { kind: "shared", id: "8628615" },
     });
+    expect(ok({ type: "shiftSubtitles", offsetSec: 0.0504 })).toEqual({ type: "shiftSubtitles", offsetSec: 0.05 });
+    expect(ok({ type: "shiftSubtitles", offsetSec: 601 })).toBeNull();
+    expect(ok({ type: "shiftSubtitles", offsetSec: "1" })).toBeNull();
   });
 
   it.each([

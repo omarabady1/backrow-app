@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   MAX_CHAT_LENGTH,
+  MAX_SUBTITLE_OFFSET_SEC,
   MAX_NAME_LENGTH,
   expectedPosition,
   formatTime,
@@ -29,6 +30,7 @@ import {
   choiceKey,
   choiceLabel,
   formatOffset,
+  OFFSET_STEP_SEC,
   message as errorMessage,
   pickFor,
   useSubtitleSearch,
@@ -44,12 +46,14 @@ const VOLUME_STEP = 0.05;
 const IDLE_MS = 3000;
 /** A click on the picture waits this long to see if it becomes a double-click. */
 const DOUBLE_CLICK_MS = 250;
+/** A new chat message floats over the picture this long, then slides away. */
+const FLOAT_MS = 5000;
+const FLOAT_OUT_MS = 350;
 
 /** Clicks on buttons, links or forms over the picture aren't clicks on the picture. */
 function onScreenControl(target: EventTarget): boolean {
   return Boolean((target as Element).closest("button, input, a, form, label, .subs-menu"));
 }
-const OFFSET_STEP_SEC = 0.5;
 
 const CLOSED: Record<CloseReason, { title: string; text: string }> = {
   ended: { title: "That's a wrap", text: "The host ended the party. Thanks for watching from the back row." },
@@ -188,6 +192,9 @@ function Room({
   );
   const track = useSubtitleTrack(target, subs.choice, subtitleRoom);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The chat drawer over the player, for writing while the movie fills the screen.
+  const [chatOpen, setChatOpen] = useState(false);
+  const closeChat = useCallback(() => setChatOpen(false), []);
   const search = useSubtitleSearch(target, menuOpen);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const clickTimer = useRef<number | undefined>(undefined);
@@ -206,7 +213,7 @@ function Room({
       if (!onControls) timer = window.setTimeout(() => setIdle(true), IDLE_MS);
     };
     const onOver = (e: PointerEvent) => {
-      onControls = Boolean((e.target as Element).closest(".deck, .subs-menu"));
+      onControls = Boolean((e.target as Element).closest(".deck, .subs-menu, .chat-drawer"));
       wake();
     };
     const onLeave = () => {
@@ -286,11 +293,25 @@ function Room({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     flash(choice.kind === "off" ? `${host} turned subtitles off` : `${host} turned on ${choiceLabel(choice, target.embedded)}`);
   });
+  // The host's timing is everyone's timing too, like the host's pick.
   const shiftSubtitles = (offsetSec: number) => {
-    const rounded = Math.round(offsetSec * 10) / 10;
+    const rounded = Math.round(Math.min(MAX_SUBTITLE_OFFSET_SEC, Math.max(-MAX_SUBTITLE_OFFSET_SEC, offsetSec)) * 1000) / 1000;
     updateSubs(() => ({ offsetSec: rounded }));
+    if (room.isHost && source) client.send({ type: "shiftSubtitles", offsetSec: rounded });
     return rounded;
   };
+  const followedShift = useRef<number | null>(null);
+  useEffect(() => {
+    const shift = room.subtitleShift;
+    if (room.isHost || !shift || !target || followedShift.current === shift.n) return;
+    followedShift.current = shift.n;
+    if (shift.offsetSec === subs.offsetSec) return;
+    updateSubs(() => ({ offsetSec: shift.offsetSec }));
+    const host = room.members.find((m) => m.isHost)?.name ?? "The host";
+    // Once per change (the ref guards it), in answer to a message from the room.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    flash(`${host} set subtitles ${formatOffset(shift.offsetSec).toLowerCase()}`);
+  });
 
   // Keyboard shortcuts, while nobody is typing and no dialog is open.
   useEffect(() => {
@@ -410,7 +431,7 @@ function Room({
 
       <main className="stage">
         <section
-          className={idle && playing && !menuOpen ? "player idle" : "player"}
+          className={["player", idle && playing && !menuOpen && !chatOpen && "idle", chatOpen && "chatting"].filter(Boolean).join(" ")}
           ref={playerRef}
           aria-label="Player"
           onDragOver={(e) => {
@@ -450,6 +471,7 @@ function Room({
             />
             <Toast action={playback?.lastAction ?? null} version={playback?.version ?? 0} />
             {hud && <Hud key={hud.id} text={hud.text} />}
+            <ChatFloats messages={room.chat} selfId={room.memberId} now={() => client.serverNow()} />
           </div>
           {menuOpen && (
             <SubtitleMenu
@@ -466,6 +488,14 @@ function Room({
               onClose={closeMenu}
             />
           )}
+          <Chat
+            client={client}
+            messages={room.chat}
+            onJump={seek}
+            canJump={Boolean(source)}
+            nowSec={() => (playback ? expectedPosition(playback, client.serverNow()) : 0)}
+            drawer={{ open: chatOpen, onClose: closeChat }}
+          />
           <Controls
             player={player}
             status={status}
@@ -480,7 +510,15 @@ function Room({
             onToggleMute={toggleMute}
             subtitlesOn={subs.choice.kind !== "off"}
             menuOpen={menuOpen}
-            onToggleMenu={() => setMenuOpen((open) => !open)}
+            onToggleMenu={() => {
+              setChatOpen(false);
+              setMenuOpen((open) => !open);
+            }}
+            chatOpen={chatOpen}
+            onToggleChat={() => {
+              setMenuOpen(false);
+              setChatOpen((open) => !open);
+            }}
             onFullscreen={toggleFullscreen}
             title={sourceTitle(source)}
           />
@@ -653,6 +691,8 @@ function Controls({
   subtitlesOn,
   menuOpen,
   onToggleMenu,
+  chatOpen,
+  onToggleChat,
   onFullscreen,
   title,
 }: {
@@ -670,6 +710,8 @@ function Controls({
   subtitlesOn: boolean;
   menuOpen: boolean;
   onToggleMenu: () => void;
+  chatOpen: boolean;
+  onToggleChat: () => void;
   onFullscreen: () => void;
   title: { name: string; meta: string } | null;
 }) {
@@ -778,6 +820,15 @@ function Controls({
           onClick={onToggleMenu}
         >
           {Icon.subtitles}
+        </button>
+        <button
+          className="icon-btn toggle"
+          aria-label="Chat"
+          aria-expanded={chatOpen}
+          title="Chat"
+          onClick={onToggleChat}
+        >
+          {Icon.chat}
         </button>
         <button className="icon-btn" aria-label="Fullscreen" title="Fullscreen (F)" onClick={onFullscreen}>
           {Icon.fullscreen}
@@ -943,15 +994,23 @@ function Chat({
   onJump,
   canJump,
   nowSec,
+  drawer,
 }: {
   client: RoomClient;
   messages: ChatMessage[];
   onJump: (sec: number) => void;
   canJump: boolean;
   nowSec: () => number;
+  /** Set when this copy is the drawer that slides over the player. */
+  drawer?: { open: boolean; onClose: () => void };
 }) {
   const [text, setText] = useState("");
   const list = useRef<HTMLUListElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const open = drawer?.open;
+  useEffect(() => {
+    if (open) input.current?.focus({ preventScroll: true });
+  }, [open]);
   useEffect(() => {
     const el = list.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -963,9 +1022,23 @@ function Chat({
     setText("");
   }
   return (
-    <section className="card chat">
+    <section
+      className={drawer ? `chat chat-drawer${drawer.open ? " open" : ""}` : "card chat"}
+      aria-label={drawer ? "Chat" : undefined}
+      inert={drawer ? !drawer.open : undefined}
+      onKeyDown={(e) => {
+        if (drawer && e.key === "Escape") drawer.onClose();
+      }}
+    >
       <h2>
-        Chat <small>{canJump ? "tap a time to take everyone there" : "stamped with the movie time"}</small>
+        Chat
+        {drawer ? (
+          <button type="button" className="icon-btn" aria-label="Close chat" title="Close chat" onClick={drawer.onClose}>
+            {Icon.close}
+          </button>
+        ) : (
+          <small>{canJump ? "tap a time to take everyone there" : "stamped with the movie time"}</small>
+        )}
       </h2>
       {messages.length === 0 ? (
         <p className="empty">No messages yet. Everything you send is stamped with the scene it's about.</p>
@@ -992,6 +1065,7 @@ function Chat({
       <form className="compose" onSubmit={submit}>
         <div className="joined">
           <input
+            ref={input}
             className="input"
             value={text}
             maxLength={MAX_CHAT_LENGTH}
@@ -1005,6 +1079,39 @@ function Chat({
         </div>
       </form>
     </section>
+  );
+}
+
+/**
+ * A friend's new message floats in over the bottom right of the picture and slides back out, so
+ * it's seen in fullscreen. Only the newest floats; one that was already there when this opened doesn't.
+ */
+function ChatFloats({ messages, selfId, now }: { messages: ChatMessage[]; selfId: string | null; now: () => number }) {
+  const newest = messages.findLast((m) => m.memberId !== selfId);
+  return (
+    <div className="chat-floats" aria-hidden="true">
+      {newest && <ChatFloat key={newest.id} message={newest} now={now} />}
+    </div>
+  );
+}
+
+function ChatFloat({ message, now }: { message: ChatMessage; now: () => number }) {
+  // Only a message that just arrived floats; one from before this person joined doesn't.
+  const [phase, setPhase] = useState<"in" | "out" | "gone">(() => (now() - message.sentAt < FLOAT_MS ? "in" : "gone"));
+  useEffect(() => {
+    if (phase === "gone") return;
+    const timer = window.setTimeout(() => setPhase(phase === "in" ? "out" : "gone"), phase === "in" ? FLOAT_MS : FLOAT_OUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+  if (phase === "gone") return null;
+  return (
+    <div className={phase === "out" ? "chat-float out" : "chat-float"}>
+      <Avatar id={message.memberId} name={message.name} />
+      <div>
+        <b style={{ color: nameColor(message.memberId) }}>{message.name}</b>
+        <p>{message.text}</p>
+      </div>
+    </div>
   );
 }
 

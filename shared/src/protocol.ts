@@ -60,7 +60,12 @@ export type ClientMessage =
   /** Asks the room for a shared subtitle file's text. */
   | { type: "getSubtitle"; id: string }
   /** The host's subtitles, which everyone else's app then turns on (host only). */
-  | { type: "pickSubtitle"; pick: SubtitlePick };
+  | { type: "pickSubtitle"; pick: SubtitlePick }
+  /** The host's subtitle timing, which everyone else's app then uses too (host only). */
+  | { type: "shiftSubtitles"; offsetSec: number };
+
+/** Subtitle timing moves at most this far either way. */
+export const MAX_SUBTITLE_OFFSET_SEC = 600;
 
 /** Subtitles the host turned on: a track inside the movie file, or a file shared in the room. */
 export type SubtitlePick = { kind: "off" } | { kind: "file"; stream: number } | { kind: "shared"; id: string };
@@ -68,6 +73,12 @@ export type SubtitlePick = { kind: "off" } | { kind: "file"; stream: number } | 
 /** The host's latest pick; n counts picks, so picking the same subtitles again still reaches everyone. */
 export interface HostSubtitlePick {
   pick: SubtitlePick;
+  n: number;
+}
+
+/** The host's latest subtitle timing in seconds (later is positive); n counts changes, like picks. */
+export interface HostSubtitleShift {
+  offsetSec: number;
   n: number;
 }
 
@@ -130,6 +141,7 @@ export type ServerMessage =
       settings: RoomSettings;
       subtitles: SharedSubtitle[];
       subtitlePick: HostSubtitlePick | null;
+      subtitleShift: HostSubtitleShift | null;
     }
   | { type: "state"; playback: PlaybackState }
   | { type: "members"; members: Member[] }
@@ -141,6 +153,8 @@ export type ServerMessage =
   | { type: "subtitle"; id: string; text: string | null }
   /** The host's subtitles for the playing movie; null until the host picks. */
   | { type: "subtitlePick"; subtitlePick: HostSubtitlePick | null }
+  /** The host's subtitle timing for the playing movie; null until the host changes it. */
+  | { type: "subtitleShift"; subtitleShift: HostSubtitleShift | null }
   | { type: "pong"; clientTime: number; serverTime: number }
   | { type: "closed"; reason: CloseReason }
   | { type: "error"; message: string };
@@ -312,6 +326,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       const pick = subtitlePick(d.pick);
       return pick ? { type: "pickSubtitle", pick } : null;
     }
+    case "shiftSubtitles":
+      return typeof d.offsetSec === "number" && Number.isFinite(d.offsetSec) && Math.abs(d.offsetSec) <= MAX_SUBTITLE_OFFSET_SEC
+        ? { type: "shiftSubtitles", offsetSec: Math.round(d.offsetSec * 1000) / 1000 }
+        : null;
     default:
       return null;
   }

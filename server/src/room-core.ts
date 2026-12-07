@@ -10,6 +10,7 @@ import {
   type CloseReason,
   type ControlAction,
   type HostSubtitlePick,
+  type HostSubtitleShift,
   type Member,
   type PlaybackState,
   type RoomSettings,
@@ -81,6 +82,8 @@ export class RoomCore {
   /** The host's subtitles, which everyone else's app turns on. */
   private subtitlePick: HostSubtitlePick | null = null;
   private picks = 0;
+  /** The host's subtitle timing, which everyone else's app uses too. */
+  private subtitleShift: HostSubtitleShift | null = null;
   private ended = false;
 
   constructor(
@@ -198,6 +201,7 @@ export class RoomCore {
       settings: this.settings,
       subtitles: this.subtitleList(),
       subtitlePick: this.subtitlePick,
+      subtitleShift: this.subtitleShift,
     });
     this.broadcastMembers();
   }
@@ -232,6 +236,10 @@ export class RoomCore {
         if (this.subtitlePick) {
           this.subtitlePick = null;
           this.broadcast({ type: "subtitlePick", subtitlePick: null });
+        }
+        if (this.subtitleShift) {
+          this.subtitleShift = null;
+          this.broadcast({ type: "subtitleShift", subtitleShift: null });
         }
         this.setPlayback(
           { status: "idle", positionSec: 0, source: message.source },
@@ -270,6 +278,10 @@ export class RoomCore {
         if (!this.requireHost(member) || !this.playback.source) return;
         this.subtitlePick = { pick: message.pick, n: ++this.picks };
         return this.broadcast({ type: "subtitlePick", subtitlePick: this.subtitlePick });
+      case "shiftSubtitles":
+        if (!this.requireHost(member) || !this.playback.source) return;
+        this.subtitleShift = { offsetSec: message.offsetSec, n: ++this.picks };
+        return this.broadcast({ type: "subtitleShift", subtitleShift: this.subtitleShift });
     }
   }
 

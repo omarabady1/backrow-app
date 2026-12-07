@@ -274,9 +274,12 @@ function compactCount(n: number): string {
   return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 }
 
+/** Each press of the timing buttons (or [ and ]) moves subtitles this far. */
+export const OFFSET_STEP_SEC = 0.05;
+
 export function formatOffset(sec: number): string {
-  if (Math.abs(sec) < 0.05) return "On time";
-  return `${Math.abs(sec).toFixed(1)} s ${sec > 0 ? "later" : "earlier"}`;
+  if (Math.abs(sec) < 0.005) return "On time";
+  return `${Math.abs(sec).toFixed(2)} s ${sec > 0 ? "later" : "earlier"}`;
 }
 
 /** The subtitle menu: tracks inside the file, Arabic and English from OpenSubtitles, timing and size. */
@@ -461,7 +464,7 @@ export function SubtitleMenu({
         <div className="subs-setting">
           <span>Timing</span>
           <div className="stepper">
-            <button className="icon-btn" aria-label="Show subtitles earlier" onClick={() => onOffset(subs.offsetSec - 0.5)}>
+            <button className="icon-btn" aria-label="Show subtitles earlier" onClick={() => onOffset(subs.offsetSec - OFFSET_STEP_SEC)}>
               {Icon.minus}
             </button>
             <button
@@ -472,7 +475,7 @@ export function SubtitleMenu({
             >
               {formatOffset(subs.offsetSec)}
             </button>
-            <button className="icon-btn" aria-label="Show subtitles later" onClick={() => onOffset(subs.offsetSec + 0.5)}>
+            <button className="icon-btn" aria-label="Show subtitles later" onClick={() => onOffset(subs.offsetSec + OFFSET_STEP_SEC)}>
               {Icon.plus}
             </button>
           </div>
