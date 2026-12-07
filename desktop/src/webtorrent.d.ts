@@ -25,6 +25,13 @@ declare module "webtorrent" {
     readonly downloadSpeed: number;
     readonly uploadSpeed: number;
     readonly numPeers: number;
+    /** Web seeds: servers that host the files over HTTP. */
+    readonly urlList: string[];
+    /** Stops connecting to new peers (connected ones carry on). */
+    pause(): void;
+    resume(): void;
+    addWebSeed(url: string): void;
+    removePeer(id: string): void;
   }
 
   export interface AddOptions {
@@ -40,6 +47,8 @@ declare module "webtorrent" {
     get(torrentId: string): Promise<Torrent | null>;
     remove(torrentId: string, opts?: { destroyStore?: boolean }): Promise<void>;
     throttleUpload(rate: number): void;
+    /** Bytes a second; 0 stops downloading, -1 is no limit. */
+    throttleDownload(rate: number): void;
     destroy(cb?: (err?: Error) => void): void;
   }
 }

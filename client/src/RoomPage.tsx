@@ -15,6 +15,7 @@ import { RoomClient, type RoomSnapshot } from "./roomClient";
 import { useVideoSync } from "./useVideoSync";
 import { useTorrentSource, type TorrentSourceState } from "./useTorrentSource";
 import { HostTools } from "./HostTools";
+import { DownloadCard } from "./DownloadCard";
 import { backrow } from "./desktop";
 import { Player, type PlayerMedia } from "./player";
 import { formatBytes, formatSpeed } from "./format";
@@ -427,6 +428,7 @@ function Room({
 
         <aside className="side">
           <People room={room} client={client} code={code} token={identity.inviteToken} />
+          {source?.kind === "torrent" && <DownloadCard infoHash={source.infoHash} fileIndex={source.fileIndex} />}
           <Chat
             client={client}
             messages={room.chat}

@@ -1,7 +1,7 @@
-import { app, BrowserWindow, ipcMain, protocol, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, protocol, shell, type IpcMainInvokeEvent, type OpenDialogOptions } from "electron";
 import electronUpdater from "electron-updater";
 import { appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_ORIGIN, DEEP_LINK_SCHEME, SERVER_ORIGIN, deepLinkPath, type AppSettings } from "@backrow/shared";
 import { handleAppRequest } from "./app-protocol.js";
@@ -81,7 +81,12 @@ async function main(): Promise<void> {
   });
 
   await app.whenReady();
-  const store = await DownloadStore.open(dataDir);
+  // Movies go to Videos\BackRow unless the person picks another folder; a second test copy
+  // (BACKROW_DATA_DIR) keeps its own, so two copies never share files.
+  const store = await DownloadStore.open(
+    dataDir,
+    process.env.BACKROW_DATA_DIR ? join(dataDir, "Movies") : join(app.getPath("videos"), "BackRow"),
+  );
   const engine = new TorrentEngine(store, (name) => log(`Party for "${name}" ended; waiting for keep or delete`));
   const loopback = new Loopback(engine);
   await loopback.start();
@@ -169,8 +174,23 @@ async function main(): Promise<void> {
     const h = hash(infoHash);
     if (typeof keep !== "boolean") throw new HttpError(400, "Say keep or delete");
     if (await engine.isActive(h)) throw new HttpError(409, "That download is still in use");
-    await store.decide(h, keep);
-    return [...store.downloads];
+    const problem = await store.decide(h, keep);
+    if (problem) log(problem);
+    return { downloads: [...store.downloads], problem };
+  });
+  handle("pauseDownloads", (paused: unknown) => {
+    if (typeof paused !== "boolean") throw new HttpError(400, "Say pause or resume");
+    return engine.setPaused(paused);
+  });
+  handle("downloadFolder", () => store.folder);
+  handle("chooseFolder", async () => {
+    const options: OpenDialogOptions = {
+      title: "Where should BackRow keep movies?",
+      defaultPath: store.folder,
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
   });
   handle("reveal", (infoHash: unknown) => {
     const h = hash(infoHash);
@@ -290,6 +310,20 @@ function parseSettings(body: unknown): Partial<AppSettings> {
       throw new HttpError(400, "Upload limit must be at least 1 KB/s");
     }
     patch.uploadLimitKBps = Math.round(kbps);
+  }
+  if (input.downloadLimitKBps !== undefined) {
+    const kbps = input.downloadLimitKBps;
+    if (typeof kbps !== "number" || !Number.isFinite(kbps) || kbps < 0 || kbps > 1_000_000) {
+      throw new HttpError(400, "Download limit must be 0 (no limit) or more");
+    }
+    patch.downloadLimitKBps = Math.round(kbps);
+  }
+  if (input.downloadFolder !== undefined) {
+    const folder = input.downloadFolder;
+    if (typeof folder !== "string" || !isAbsolute(folder) || folder.length > 400) {
+      throw new HttpError(400, "Pick a folder on this PC");
+    }
+    patch.downloadFolder = folder;
   }
   if (input.alwaysKeep !== undefined) {
     if (typeof input.alwaysKeep !== "boolean") throw new HttpError(400, "alwaysKeep must be true or false");

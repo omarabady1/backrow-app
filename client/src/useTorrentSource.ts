@@ -53,7 +53,11 @@ export function useTorrentSource(source: PlaybackSource | null, client: RoomClie
       // From here the room sees how far this download is, also while the file is being read.
       statsTimer = window.setInterval(() => {
         api.fileStatus(infoHash, fileIndex).then(
-          (s) => client.send({ type: "stats", stats: { ...s, bufferedSec: Math.round(player.bufferedAhead()) } }),
+          ({ downloadBps, uploadBps, progress, peers }) =>
+            client.send({
+              type: "stats",
+              stats: { downloadBps, uploadBps, progress, peers, bufferedSec: Math.round(player.bufferedAhead()) },
+            }),
           () => undefined,
         );
       }, STATS_INTERVAL_MS);

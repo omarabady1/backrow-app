@@ -38,6 +38,8 @@ export interface FileStatus {
   uploadBps: number;
   progress: number;
   peers: number;
+  /** Downloads are paused on this PC. */
+  paused: boolean;
 }
 
 export type DownloadState = "active" | "pending" | "kept";
@@ -52,19 +54,32 @@ export interface DownloadEntry {
   endedAt: number | null;
   /** For pending downloads: when it's deleted unless kept (ms). */
   deleteAt: number | null;
+  /** The folder its files are in: <movies folder>/Temp/<infoHash>, or <movies folder>/Kept/<name> once kept. */
+  dir: string;
+  /** It was kept and moved to the Kept folder (it stays kept when watched again). */
+  inKept: boolean;
 }
 
 export interface AppSettings {
   /** Upload cap in KB/s. BitTorrent needs a little upload to work well, so 0 isn't allowed. */
   uploadLimitKBps: number;
+  /** Download cap in KB/s; 0 is no limit. */
+  downloadLimitKBps: number;
   /** Keep every download without asking. */
   alwaysKeep: boolean;
+  /** The movies folder (with Temp and Kept inside); null until the person picks one on first launch. */
+  downloadFolder: string | null;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   uploadLimitKBps: 50,
+  downloadLimitKBps: 0,
   alwaysKeep: false,
+  downloadFolder: null,
 };
+
+/** Download speed limits to pick from, in KB/s (0 is no limit): 100, 50, 20, 10, 5 and 2 Mbps. */
+export const DOWNLOAD_LIMITS_KBPS = [0, 12_500, 6250, 2500, 1250, 625, 250];
 
 /** Unanswered keep-or-delete questions are answered "delete" after this long. */
 export const PENDING_DELETE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -143,8 +158,14 @@ export interface BackRowApi {
   /** The party is done with this torrent: stop sharing it. */
   release(infoHash: string): Promise<void>;
   downloads(): Promise<DownloadEntry[]>;
-  /** Keep the file, or delete it now. */
-  decide(infoHash: string, keep: boolean): Promise<DownloadEntry[]>;
+  /** Keep the file (it moves to the Kept folder), or delete it now. problem says if a kept file couldn't move. */
+  decide(infoHash: string, keep: boolean): Promise<{ downloads: DownloadEntry[]; problem: string | null }>;
+  /** Pauses or resumes every download on this PC (playback waits for what's already downloaded). */
+  pauseDownloads(paused: boolean): Promise<boolean>;
+  /** The movies folder now in use (the suggested one until the person picks). */
+  downloadFolder(): Promise<string>;
+  /** Asks the person for a folder with Windows' folder picker; null if they cancel. */
+  chooseFolder(): Promise<string | null>;
   /** Opens a download's folder in Explorer. */
   reveal(infoHash: string): Promise<void>;
   settings(): Promise<AppSettings>;

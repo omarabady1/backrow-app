@@ -58,6 +58,20 @@ a.btn { text-decoration: none; color: var(--text); }
 .btn-danger { color: var(--negative); }
 .btn-danger:hover { background: #2c1a20; }
 .btn-lg { height: 44px; padding: 0 22px; font-size: 15px; }
+.btn-sm { height: 32px; padding: 0 14px; font-size: 13px; }
+.btn-sm svg { width: 14px; height: 14px; fill: currentColor; }
+.select { height: 32px; padding: 0 30px 0 14px; border-radius: 999px; border: 0; background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a1' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 10px center / 14px; color: var(--text); font: inherit; font-size: 13px; appearance: none; cursor: pointer; }
+.select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.select option { background: var(--surface); color: var(--text); }
+.path { color: var(--text); font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.folder-pick { background: var(--raised); border-radius: var(--radius-inner); padding: 16px 18px; display: grid; justify-items: start; gap: 12px; max-width: 520px; }
+.lede.fine { font-size: 13px; color: var(--faint); margin-top: -12px; }
+.download .meter { height: 4px; border-radius: 999px; background: var(--control); margin-top: 14px; overflow: hidden; }
+.download .meter span { display: block; height: 100%; background: var(--text); border-radius: inherit; transition: width 0.6s var(--ease); }
+.download-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.download .limit { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: var(--fs-small); }
+.download-note { color: var(--faint); font-size: var(--fs-small); margin-top: 10px; }
+.download .alert { font-size: var(--fs-small); margin-top: 10px; }
 
 .field { display: grid; gap: 8px; }
 .field label { font-weight: 500; }

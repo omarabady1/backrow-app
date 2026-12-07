@@ -28,6 +28,7 @@ const VIDEO_TYPES: Record<string, string> = {
 export class TorrentEngine {
   private readonly client: WebTorrent;
   private readonly lastUsed = new Map<string, number>();
+  private paused = false;
 
   constructor(
     private readonly store: DownloadStore,
@@ -36,10 +37,35 @@ export class TorrentEngine {
   ) {
     // uTP needs a native module, so peers are TCP only.
     this.client = new WebTorrent({ uploadLimit: this.uploadBytesPerSec(), utp: false });
+    this.applySettings();
   }
 
   applySettings(): void {
     this.client.throttleUpload(this.uploadBytesPerSec());
+    const kbps = this.store.settings.downloadLimitKBps;
+    this.client.throttleDownload(this.paused ? 0 : kbps > 0 ? kbps * 1024 : -1);
+  }
+
+  /** Pauses or resumes every download. Peers stay connected, so resuming is instant. */
+  setPaused(paused: boolean): boolean {
+    this.paused = paused;
+    for (const torrent of this.client.torrents) if (torrent.ready) this.applyPause(torrent);
+    this.applySettings();
+    return paused;
+  }
+
+  /**
+   * The download throttle (at zero while paused) holds back what peers send. Web seeds are
+   * plain HTTP downloads it doesn't cover, so they're dropped while paused and added back after.
+   */
+  private applyPause(torrent: Torrent): void {
+    if (this.paused) {
+      torrent.pause();
+      for (const url of torrent.urlList ?? []) torrent.removePeer(url);
+    } else {
+      torrent.resume();
+      for (const url of torrent.urlList ?? []) torrent.addWebSeed(url);
+    }
   }
 
   /** Adds a torrent (magnet link or .torrent bytes) and waits for its file list. */
@@ -54,6 +80,7 @@ export class TorrentEngine {
       (await this.client.get(parsed.infoHash)) ??
       this.client.add(source, { path: this.store.downloadDir(parsed.infoHash), deselect: true });
     await this.whenReady(torrent);
+    if (this.paused) this.applyPause(torrent);
     await this.store.markActive(torrent.infoHash, torrent.name);
     this.touch(torrent.infoHash);
     return {
@@ -81,6 +108,7 @@ export class TorrentEngine {
       uploadBps: torrent.uploadSpeed,
       progress: file.progress,
       peers: torrent.numPeers,
+      paused: this.paused,
     };
   }
 

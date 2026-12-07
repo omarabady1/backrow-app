@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AppSettings, DownloadEntry } from "@backrow/shared";
 import { api } from "./desktop";
 import { formatBytes } from "./format";
+import { SpeedLimit } from "./DownloadCard";
 import { Lobby } from "./ui";
 
 const STATE: Record<DownloadEntry["state"], string> = {
@@ -14,32 +15,54 @@ const STATE: Record<DownloadEntry["state"], string> = {
 export function DownloadsPage() {
   const [downloads, setDownloads] = useState<DownloadEntry[] | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [folder, setFolder] = useState("");
   const [version, setVersion] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const app = api();
-    Promise.all([app.downloads(), app.settings(), app.version()]).then(
-      ([d, s, v]) => {
+    Promise.all([app.downloads(), app.settings(), app.downloadFolder(), app.version()]).then(
+      ([d, s, f, v]) => {
         setDownloads(d);
         setSettings(s);
+        setFolder(f);
         setVersion(v);
       },
       (e: Error) => setError(e.message),
     );
   }, []);
 
-  const run = (work: Promise<unknown>) => work.catch((e: Error) => setError(e.message));
-  const decide = (infoHash: string, keep: boolean) => run(api().decide(infoHash, keep).then(setDownloads));
+  const run = (work: Promise<unknown>) => {
+    setError(null);
+    return work.catch((e: Error) => setError(e.message));
+  };
+  const decide = (infoHash: string, keep: boolean) =>
+    run(
+      api()
+        .decide(infoHash, keep)
+        .then(({ downloads, problem }) => {
+          setDownloads(downloads);
+          if (problem) setError(problem);
+        }),
+    );
   const update = (patch: Partial<AppSettings>) => run(api().updateSettings(patch).then(setSettings));
+  const changeFolder = () =>
+    run(
+      (async () => {
+        const picked = await api().chooseFolder();
+        if (!picked) return;
+        setSettings(await api().updateSettings({ downloadFolder: picked }));
+        setFolder(await api().downloadFolder());
+      })(),
+    );
 
   return (
     <Lobby>
       <div>
         <h1>Downloads</h1>
         <p className="lede">
-          Movies from your parties. When a party ends you choose to keep or delete your copy; unanswered ones are deleted
-          after 7 days.
+          Movies from your parties. When a party ends you choose to keep or delete your copy. Kept movies move to the
+          Kept folder; unanswered ones are deleted after 7 days.
         </p>
       </div>
       {downloads && downloads.length === 0 && <p className="lede">Nothing downloaded yet.</p>}
@@ -70,6 +93,31 @@ export function DownloadsPage() {
       ))}
       {settings && (
         <section className="settings" aria-label="Settings">
+          <div className="row">
+            <div>
+              <b>Movies folder</b>
+              <p className="path" title={folder}>
+                {folder}
+              </p>
+              <p>Parties download into Temp inside it, and kept movies move to Kept. Changing it affects new downloads.</p>
+            </div>
+            <button className="btn btn-out" onClick={() => void changeFolder()}>
+              Change
+            </button>
+          </div>
+          <div className="row">
+            <div>
+              <label htmlFor="download-limit">
+                <b>Download speed</b>
+              </label>
+              <p>Leave room for the rest of your internet. Pause and resume from the room while you watch.</p>
+            </div>
+            <SpeedLimit
+              id="download-limit"
+              value={settings.downloadLimitKBps}
+              onChange={(kbps) => void update({ downloadLimitKBps: kbps })}
+            />
+          </div>
           <div className="row">
             <div>
               <label htmlFor="always-keep">
