@@ -19,6 +19,8 @@ const RESEND_TICKS = 10;
  * Makes the <video> follow the room: applies each new playback state, corrects drift
  * every tick, and tells the room when this player isn't ready: stalled while playing, or with
  * too little loaded while paused (see Player.readyToStart), so the room starts only when everyone can play.
+ * A newly loaded movie starts by itself: the first copy that's ready presses play for the room,
+ * which then waits for anyone still loading (unless the host turned that off).
  * media is what this person's copy plays from (null while it isn't available yet).
  * Returns whether the browser blocked playback until the person clicks something.
  */
@@ -45,6 +47,8 @@ export function useVideoSync(
     let stalledSince: number | null = null;
     let reported = false;
     let ticks = 0;
+    /** The room version this copy already pressed play for, so it presses once per new movie. */
+    let autoStarted: number | null = null;
     const report = (isBuffering: boolean) => {
       reported = isBuffering;
       client.send({ type: "buffering", isBuffering });
@@ -70,6 +74,12 @@ export function useVideoSync(
       } else {
         stalledSince = null;
         if (reported) report(false);
+      }
+
+      // Autoplay: a movie that was just loaded (nobody has played, paused or stopped it yet).
+      if (!stalled && state.status === "idle" && state.lastAction?.kind === "source" && autoStarted !== state.version) {
+        autoStarted = state.version;
+        client.control("play", state.positionSec);
       }
 
       if (state.status !== "playing" || player.seeking) return;

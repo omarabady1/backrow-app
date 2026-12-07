@@ -117,7 +117,13 @@ a.btn { text-decoration: none; color: var(--text); }
 .toast b { color: var(--text); font-weight: 500; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
-.deck { padding: 14px 20px 18px; display: grid; gap: 12px; }
+/* The controls float over the bottom of the picture and fade out while the movie plays and the mouse rests. */
+.deck { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; padding: 44px 20px 18px; display: grid; gap: 12px; background: linear-gradient(to top, rgba(0, 0, 0, 0.88), rgba(0, 0, 0, 0.6) 55%, transparent); transition: opacity 0.3s var(--ease), transform 0.3s var(--ease); }
+.player.idle { cursor: none; }
+.player.idle .deck { opacity: 0; transform: translateY(12px); pointer-events: none; }
+/* Subtitles step up out of the controls' way while they show. */
+.subtitle:not(.subtitle-top) { transition: transform 0.3s var(--ease); }
+.player:not(.idle) .subtitle:not(.subtitle-top) { transform: translateY(-104px); }
 /* the movie's timeline carries the chat: every message is a tick at its movie time */
 .track { position: relative; height: 26px; }
 .track .rail { position: absolute; left: 0; right: 0; bottom: 6px; height: 4px; border-radius: 4px; background: var(--raised); }
@@ -268,7 +274,7 @@ dialog.sheet form { margin-top: 16px; display: grid; gap: 12px; }
   .bar { padding: 0 16px; gap: 10px; }
   .bar .crumb .slash, .conn, .bar .hide-sm, .bar:has(.crumb) .mark-name { display: none; }
   .still figcaption { white-space: nowrap; left: 10px; bottom: 10px; }
-  .deck { padding: 12px 14px 14px; }
+  .deck { padding: 36px 14px 14px; }
   .controls .icon-btn.skip, .vol-track { display: none; }
   .subs-menu { right: 8px; width: calc(100% - 16px); bottom: 100px; }
   .panel h1 { font-size: 24px; line-height: 30px; }

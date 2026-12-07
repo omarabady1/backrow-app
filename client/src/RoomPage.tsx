@@ -40,6 +40,15 @@ import {
 /** The skip buttons and arrow keys jump this far, for everyone. */
 const SKIP_SEC = 10;
 const VOLUME_STEP = 0.05;
+/** The controls and the pointer hide after this long without the mouse moving over the playing movie. */
+const IDLE_MS = 3000;
+/** A click on the picture waits this long to see if it becomes a double-click. */
+const DOUBLE_CLICK_MS = 250;
+
+/** Clicks on buttons, links or forms over the picture aren't clicks on the picture. */
+function onScreenControl(target: EventTarget): boolean {
+  return Boolean((target as Element).closest("button, input, a, form, label, .subs-menu"));
+}
 const OFFSET_STEP_SEC = 0.5;
 
 const CLOSED: Record<CloseReason, { title: string; text: string }> = {
@@ -181,6 +190,43 @@ function Room({
   const [menuOpen, setMenuOpen] = useState(false);
   const search = useSubtitleSearch(target, menuOpen);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const clickTimer = useRef<number | undefined>(undefined);
+
+  // Professional-player behavior: controls fade out while the movie plays and the mouse rests.
+  // Moving the mouse, clicking or a shortcut key brings them back; resting on the controls keeps them.
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    const el = playerRef.current;
+    if (!el) return;
+    let timer: number | undefined;
+    let onControls = false;
+    const wake = () => {
+      setIdle(false);
+      window.clearTimeout(timer);
+      if (!onControls) timer = window.setTimeout(() => setIdle(true), IDLE_MS);
+    };
+    const onOver = (e: PointerEvent) => {
+      onControls = Boolean((e.target as Element).closest(".deck, .subs-menu"));
+      wake();
+    };
+    const onLeave = () => {
+      window.clearTimeout(timer);
+      onControls = false;
+      setIdle(true);
+    };
+    el.addEventListener("pointermove", onOver);
+    el.addEventListener("pointerdown", onOver);
+    el.addEventListener("pointerleave", onLeave);
+    window.addEventListener("keydown", wake);
+    timer = window.setTimeout(() => setIdle(true), IDLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      el.removeEventListener("pointermove", onOver);
+      el.removeEventListener("pointerdown", onOver);
+      el.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("keydown", wake);
+    };
+  }, []);
   const [hud, setHud] = useState<{ text: string; id: number } | null>(null);
   const flash = (text: string) => setHud((h) => ({ text, id: (h?.id ?? 0) + 1 }));
 
@@ -364,7 +410,7 @@ function Room({
 
       <main className="stage">
         <section
-          className="player"
+          className={idle && playing && !menuOpen ? "player idle" : "player"}
           ref={playerRef}
           aria-label="Player"
           onDragOver={(e) => {
@@ -377,7 +423,21 @@ function Room({
             addSubtitleFile(file).catch((error: unknown) => flash(errorMessage(error)));
           }}
         >
-          <div className="screen">
+          <div
+            className="screen"
+            onClick={(e) => {
+              // Click the picture to pause or play, double-click for fullscreen, like other players.
+              // The click waits a moment, so a double-click doesn't also pause and play the room.
+              if (onScreenControl(e.target)) return;
+              window.clearTimeout(clickTimer.current);
+              if (e.detail === 1 && enabled) clickTimer.current = window.setTimeout(togglePlay, DOUBLE_CLICK_MS);
+            }}
+            onDoubleClick={(e) => {
+              if (onScreenControl(e.target)) return;
+              window.clearTimeout(clickTimer.current);
+              toggleFullscreen();
+            }}
+          >
             <video ref={videoRef} playsInline preload="auto" />
             <SubtitleLayer player={player} track={track} offsetSec={subs.offsetSec} size={subtitleSize} />
             <ScreenOverlay
