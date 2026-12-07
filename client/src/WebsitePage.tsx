@@ -41,6 +41,12 @@ export function WebsitePage({ room }: { room: { code: string; token: string | nu
           <li>{appLink ? "Come back to this page and choose Open in BackRow." : "Start a party, then send friends the invite link."}</li>
         </ol>
         <p>BackRow keeps itself up to date. It runs on Windows 10 and 11.</p>
+        <p>
+          Free and open source (MIT).{" "}
+          <a href="https://github.com/omarabady1/backrow-app">Source code</a> ·{" "}
+          <a href="https://github.com/omarabady1/backrow-app#code-signing-policy">Code signing policy</a> ·{" "}
+          <a href="https://github.com/omarabady1/backrow-app/blob/main/PRIVACY.md">Privacy</a>
+        </p>
       </div>
     </Lobby>
   );

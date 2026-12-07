@@ -69,8 +69,11 @@ npm test                      # build + vitest
 npm run lint
 npm run typecheck
 npm run dist:desktop          # desktop/release/BackRow-Setup.exe
-npm run release:desktop       # builds and publishes a release (needs GH_TOKEN)
+npm run release:desktop       # builds and publishes a release from this PC (needs GH_TOKEN)
 ```
+
+Releases normally come from GitHub Actions (`.github/workflows/release.yml`): set the version in
+`desktop/package.json`, commit, and push a matching tag such as `v0.2.0`.
 
 ## Deploy (Cloudflare Workers, free plan, no card)
 
@@ -78,3 +81,30 @@ npm run release:desktop       # builds and publishes a release (needs GH_TOKEN)
 npx wrangler login   # once, opens the browser to approve
 npm run deploy       # builds and publishes to https://backrow.<your-subdomain>.workers.dev
 ```
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+Every installer is built by GitHub Actions from this repository's source (`.github/workflows/release.yml`)
+and published to [omarabady1/backrow releases](https://github.com/omarabady1/backrow/releases). Only
+BackRow's own files are signed; FFmpeg (the LGPL build from BtbN/FFmpeg-Builds) ships inside the
+installer as its upstream binary.
+
+Team roles:
+
+- Committers and reviewers: [Omar Abady (@omarabady1)](https://github.com/omarabady1)
+- Approvers: [Omar Abady (@omarabady1)](https://github.com/omarabady1)
+
+Changes from people outside the team come in as pull requests and are reviewed before merging.
+Every signing request is approved by hand.
+
+## Privacy
+
+BackRow has no accounts or analytics. It talks to the BackRow room server, other BitTorrent peers
+for the movie being played, OpenSubtitles when you search for subtitles, and GitHub to check for
+updates. Details in [PRIVACY.md](PRIVACY.md).
+
+## License
+
+[MIT](LICENSE). FFmpeg is licensed separately under the LGPL (its license ships next to `ffmpeg.exe`).
