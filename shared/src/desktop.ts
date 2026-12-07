@@ -9,7 +9,7 @@ import type { ChatMessage } from "./protocol.js";
  * origin, unless SERVER_CONFIG_URL names another one (so the server can move without breaking
  * installed copies).
  */
-export const SERVER_ORIGIN = "https://backrow.omarabady44.workers.dev";
+export const SERVER_ORIGIN = "https://backrow.abadyapps.workers.dev";
 /** {"serverOrigin": "https://…"}: where the room server lives now. Read by the app on start. */
 export const SERVER_CONFIG_URL = "https://raw.githubusercontent.com/omarabady1/backrow/main/server.json";
 

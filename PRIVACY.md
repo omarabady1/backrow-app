@@ -3,7 +3,7 @@
 BackRow has no accounts, no analytics and no ads. It sends nothing about you anywhere except
 what it needs to do what you ask. This is everything it talks to:
 
-- **The BackRow room server** (`backrow.omarabady44.workers.dev`, run on Cloudflare Workers).
+- **The BackRow room server** (`backrow.abadyapps.workers.dev`, run on Cloudflare Workers).
   When you start or join a party it receives the display name you type, your chat messages,
   playback actions (play, pause, seek), download progress you share with the room, and subtitles
   you choose to share. A room is deleted 7 days after the last person leaves it. Like any
