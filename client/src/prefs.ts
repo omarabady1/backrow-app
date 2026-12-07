@@ -48,7 +48,41 @@ export const isSound = (v: unknown): boolean =>
 
 export type SubtitleSize = "small" | "medium" | "large";
 export const SUBTITLE_SIZES: SubtitleSize[] = ["small", "medium", "large"];
-export const isSubtitleSize = (v: unknown): boolean => SUBTITLE_SIZES.includes(v as SubtitleSize);
+
+/** Where lines sit: near the bottom of the screen (in the black bar of a wide movie), on the picture, or higher up it. */
+export type SubtitlePosition = "bottom" | "picture" | "high";
+export const SUBTITLE_POSITIONS: SubtitlePosition[] = ["bottom", "picture", "high"];
+
+/** Outlined text on its own, or on a see-through dark box. */
+export type SubtitleBackground = "none" | "box";
+export const SUBTITLE_BACKGROUNDS: SubtitleBackground[] = ["none", "box"];
+
+/** How this person's subtitles look. Each person picks their own; the room never sees it. */
+export interface SubtitleStyle {
+  size: SubtitleSize;
+  position: SubtitlePosition;
+  background: SubtitleBackground;
+}
+
+const isSubtitleStyle = (v: unknown): boolean => {
+  const s = v as SubtitleStyle;
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    SUBTITLE_SIZES.includes(s.size) &&
+    SUBTITLE_POSITIONS.includes(s.position) &&
+    SUBTITLE_BACKGROUNDS.includes(s.background)
+  );
+};
+
+/** This person's subtitle look, shared by the player's menu and the settings page. */
+export function useSubtitleStyle() {
+  // Size used to be kept on its own: carry it over.
+  const [size] = useState(() =>
+    load<SubtitleSize>("backrow.subtitleSize", "medium", (v) => SUBTITLE_SIZES.includes(v as SubtitleSize)),
+  );
+  return useStored<SubtitleStyle>("backrow.subtitleStyle", { size, position: "bottom", background: "none" }, isSubtitleStyle);
+}
 
 /** Which subtitles this person shows for one movie. */
 export type SubtitleChoice =

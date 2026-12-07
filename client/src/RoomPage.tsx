@@ -21,7 +21,7 @@ import { backrow } from "./desktop";
 import { Player, type PlayerMedia } from "./player";
 import { formatBytes, formatSpeed } from "./format";
 import { Avatar, Icon, Lobby, Mark, nameColor } from "./ui";
-import { isSound, isSubtitleSize, useMovieSubtitles, useStored, type Sound, type SubtitleChoice, type SubtitleSize } from "./prefs";
+import { isSound, useMovieSubtitles, useStored, useSubtitleStyle, type Sound, type SubtitleChoice } from "./prefs";
 import {
   SubtitleLayer,
   SubtitleMenu,
@@ -170,7 +170,7 @@ function Room({
 
   // This person's own sound and subtitles; none of it reaches the room.
   const [sound, setSound] = useStored<Sound>("backrow.sound", { volume: 1, muted: false }, isSound);
-  const [subtitleSize, setSubtitleSize] = useStored<SubtitleSize>("backrow.subtitleSize", "medium", isSubtitleSize);
+  const [subtitleStyle, setSubtitleStyle] = useSubtitleStyle();
   const target = useMemo<SubtitleTarget | null>(() => {
     if (!source) return null;
     if (source.kind === "url") return { key: source.url, fileName: sourceTitle(source)!.name, file: null, embedded: [] };
@@ -460,7 +460,7 @@ function Room({
             }}
           >
             <video ref={videoRef} playsInline preload="auto" />
-            <SubtitleLayer player={player} track={track} offsetSec={subs.offsetSec} size={subtitleSize} />
+            <SubtitleLayer player={player} track={track} offsetSec={subs.offsetSec} look={subtitleStyle} />
             <ScreenOverlay
               isHost={room.isHost}
               source={source}
@@ -480,10 +480,10 @@ function Room({
               track={track}
               search={search}
               shared={room.subtitles}
-              size={subtitleSize}
+              look={subtitleStyle}
               onChoose={choose}
               onOffset={shiftSubtitles}
-              onSize={setSubtitleSize}
+              onLook={setSubtitleStyle}
               onAddFile={backrow && target ? addSubtitleFile : null}
               onClose={closeMenu}
             />

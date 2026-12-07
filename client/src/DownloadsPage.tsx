@@ -3,6 +3,8 @@ import type { AppSettings, DownloadEntry } from "@backrow/shared";
 import { api } from "./desktop";
 import { formatBytes } from "./format";
 import { SpeedLimit } from "./DownloadCard";
+import { useSubtitleStyle } from "./prefs";
+import { SubtitleLookFields } from "./subtitles";
 import { Lobby } from "./ui";
 
 const STATE: Record<DownloadEntry["state"], string> = {
@@ -18,6 +20,7 @@ export function DownloadsPage() {
   const [folder, setFolder] = useState("");
   const [version, setVersion] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [subtitleLook, setSubtitleLook] = useSubtitleStyle();
 
   useEffect(() => {
     const app = api();
@@ -149,6 +152,23 @@ export function DownloadsPage() {
                 if (kbps >= 1 && kbps !== settings.uploadLimitKBps) void update({ uploadLimitKBps: kbps });
               }}
             />
+          </div>
+          <div className="subs-look">
+            <div>
+              <b>Subtitles</b>
+              <p>How your subtitles look. Only you see this, and you can also change it from the subtitle menu while you watch.</p>
+            </div>
+            <div className="subs-preview" aria-hidden="true">
+              <div className={`subtitle subtitle-${subtitleLook.size} subtitle-bg-${subtitleLook.background}`}>
+                <p dir="rtl">
+                  <span>أهلاً بكم في الصف الأخير</span>
+                </p>
+                <p dir="ltr">
+                  <span>Welcome to the back row.</span>
+                </p>
+              </div>
+            </div>
+            <SubtitleLookFields look={subtitleLook} onLook={setSubtitleLook} />
           </div>
         </section>
       )}

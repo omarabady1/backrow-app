@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   MAX_RELEASE_LENGTH,
   MAX_SUBTITLE_CHARS,
@@ -15,8 +15,8 @@ import {
 } from "@backrow/shared";
 import { backrow } from "./desktop";
 import type { Player } from "./player";
-import type { MovieSubtitles, SubtitleChoice, SubtitleSize } from "./prefs";
-import { SUBTITLE_SIZES } from "./prefs";
+import type { MovieSubtitles, SubtitleBackground, SubtitleChoice, SubtitlePosition, SubtitleSize, SubtitleStyle } from "./prefs";
+import { SUBTITLE_BACKGROUNDS, SUBTITLE_POSITIONS, SUBTITLE_SIZES } from "./prefs";
 import { Icon } from "./ui";
 
 /** Ask again for a track inside the file this often while the file is still downloading. */
@@ -190,25 +190,34 @@ export function SubtitleLayer({
   player,
   track,
   offsetSec,
-  size,
+  look,
 }: {
   player: Player;
   track: TrackState;
   offsetSec: number;
-  size: SubtitleSize;
+  look: SubtitleStyle;
 }) {
   const cues = track.status === "ready" ? track.cues : null;
   const [showing, setShowing] = useState<Cue[]>([]);
+  // The picture's height over its width, so lines can sit on the picture rather than in its black bars.
+  const [aspect, setAspect] = useState<number | null>(null);
 
   useEffect(() => {
     if (!cues) return;
     let frame = 0;
     let last: Cue[] = [];
+    let lastAspect: number | null = null;
     const tick = () => {
       const now = activeCues(cues, player.time - offsetSec);
       if (now.length !== last.length || now.some((c, i) => c !== last[i])) {
         last = now;
         setShowing(now);
+      }
+      const video = player.video;
+      const ratio = video?.videoWidth ? video.videoHeight / video.videoWidth : null;
+      if (ratio !== lastAspect) {
+        lastAspect = ratio;
+        setAspect(ratio);
       }
       frame = requestAnimationFrame(tick);
     };
@@ -227,10 +236,15 @@ export function SubtitleLayer({
     );
   const top = showing.filter((c) => c.top);
   const bottom = showing.filter((c) => !c.top);
+  const classes = `subtitle subtitle-${look.size} subtitle-bg-${look.background}`;
   return (
     <>
-      {top.length > 0 && <div className={`subtitle subtitle-top subtitle-${size}`}>{lines(top)}</div>}
-      {bottom.length > 0 && <div className={`subtitle subtitle-${size}`}>{lines(bottom)}</div>}
+      {top.length > 0 && <div className={`${classes} subtitle-top`}>{lines(top)}</div>}
+      {bottom.length > 0 && (
+        <div className={`${classes} subtitle-at-${look.position}`} style={aspect ? ({ "--aspect": aspect } as CSSProperties) : undefined}>
+          {lines(bottom)}
+        </div>
+      )}
     </>
   );
 }
@@ -282,17 +296,92 @@ export function formatOffset(sec: number): string {
   return `${Math.abs(sec).toFixed(2)} s ${sec > 0 ? "later" : "earlier"}`;
 }
 
-/** The subtitle menu: tracks inside the file, Arabic and English from OpenSubtitles, timing and size. */
+const SIZE_LABELS: Record<SubtitleSize, { short: string; name: string }> = {
+  small: { short: "S", name: "Small" },
+  medium: { short: "M", name: "Medium" },
+  large: { short: "L", name: "Large" },
+};
+const POSITION_LABELS: Record<SubtitlePosition, string> = { bottom: "Bottom", picture: "On picture", high: "Higher" };
+const BACKGROUND_LABELS: Record<SubtitleBackground, string> = { none: "Outline", box: "Box" };
+
+/** One row of subtitle look choices: a label and a few buttons. */
+function LookChoice<T extends string>({
+  id,
+  label,
+  options,
+  value,
+  name,
+  onPick,
+}: {
+  id: string;
+  label: string;
+  options: T[];
+  value: T;
+  name: (option: T) => ReactNode;
+  onPick: (option: T) => void;
+}) {
+  return (
+    <div className="subs-setting">
+      <span id={id}>{label}</span>
+      <div className="segmented small" role="radiogroup" aria-labelledby={id}>
+        {options.map((o) => (
+          <button key={o} role="radio" aria-checked={value === o} onClick={() => onPick(o)}>
+            {name(o)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Size, position and background of this person's subtitles: in the subtitle menu and in settings. */
+export function SubtitleLookFields({ look, onLook }: { look: SubtitleStyle; onLook: (look: SubtitleStyle) => void }) {
+  return (
+    <>
+      <LookChoice
+        id="subs-size"
+        label="Size"
+        options={SUBTITLE_SIZES}
+        value={look.size}
+        name={(s) => (
+          <>
+            {SIZE_LABELS[s].short}
+            <span className="sr-only">{SIZE_LABELS[s].name}</span>
+          </>
+        )}
+        onPick={(size) => onLook({ ...look, size })}
+      />
+      <LookChoice
+        id="subs-position"
+        label="Position"
+        options={SUBTITLE_POSITIONS}
+        value={look.position}
+        name={(p) => POSITION_LABELS[p]}
+        onPick={(position) => onLook({ ...look, position })}
+      />
+      <LookChoice
+        id="subs-background"
+        label="Background"
+        options={SUBTITLE_BACKGROUNDS}
+        value={look.background}
+        name={(b) => BACKGROUND_LABELS[b]}
+        onPick={(background) => onLook({ ...look, background })}
+      />
+    </>
+  );
+}
+
+/** The subtitle menu: tracks inside the file, Arabic and English from OpenSubtitles, timing and look. */
 export function SubtitleMenu({
   target,
   subs,
   track,
   search,
   shared,
-  size,
+  look,
   onChoose,
   onOffset,
-  onSize,
+  onLook,
   onAddFile,
   onClose,
 }: {
@@ -302,10 +391,10 @@ export function SubtitleMenu({
   search: SearchState;
   /** Subtitle files friends already downloaded: free to pick. */
   shared: SharedSubtitle[];
-  size: SubtitleSize;
+  look: SubtitleStyle;
   onChoose: (choice: SubtitleChoice) => void;
   onOffset: (sec: number) => void;
-  onSize: (size: SubtitleSize) => void;
+  onLook: (look: SubtitleStyle) => void;
   /** Null when files can't be added (outside the app). */
   onAddFile: ((file: File) => Promise<void>) | null;
   onClose: () => void;
@@ -480,17 +569,7 @@ export function SubtitleMenu({
             </button>
           </div>
         </div>
-        <div className="subs-setting">
-          <span id="subs-size">Size</span>
-          <div className="segmented small" role="radiogroup" aria-labelledby="subs-size">
-            {SUBTITLE_SIZES.map((s) => (
-              <button key={s} role="radio" aria-checked={size === s} onClick={() => onSize(s)}>
-                {s === "small" ? "S" : s === "medium" ? "M" : "L"}
-                <span className="sr-only">{s}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+        <SubtitleLookFields look={look} onLook={onLook} />
       </div>
     </div>
   );
