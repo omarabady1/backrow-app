@@ -3,6 +3,7 @@ import type { BackRowApi } from "@backrow/shared";
 
 // The window's only way into the app: window.backrow, a fixed set of calls (see BackRowApi).
 const api: BackRowApi = {
+  serverOrigin: ipcRenderer.sendSync("serverOrigin") as string,
   version: () => ipcRenderer.invoke("version"),
   addTorrent: (source) => ipcRenderer.invoke("addTorrent", source),
   fileStatus: (infoHash, fileIndex) => ipcRenderer.invoke("fileStatus", infoHash, fileIndex),

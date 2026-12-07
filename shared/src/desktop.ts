@@ -4,8 +4,27 @@
 import type { PlaybackSource } from "./playback.js";
 import type { ChatMessage } from "./protocol.js";
 
-/** The room server. The desktop app talks to it from its own app:// origin. */
+/**
+ * The room server built into this version. The desktop app talks to it from its own app://
+ * origin, unless SERVER_CONFIG_URL names another one (so the server can move without breaking
+ * installed copies).
+ */
 export const SERVER_ORIGIN = "https://backrow.omarabady44.workers.dev";
+/** {"serverOrigin": "https://…"}: where the room server lives now. Read by the app on start. */
+export const SERVER_CONFIG_URL = "https://raw.githubusercontent.com/omarabady1/backrow/main/server.json";
+
+/** The server origin in a server.json, or null if it doesn't hold a plain https origin. */
+export function parseServerConfig(json: unknown): string | null {
+  if (typeof json !== "object" || json === null) return null;
+  const value = (json as { serverOrigin?: unknown }).serverOrigin;
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.origin === value ? value : null;
+  } catch {
+    return null;
+  }
+}
 /** The app's window is served from here, by the app itself. */
 export const APP_ORIGIN = "app://backrow";
 /** Invite links open the app through this scheme: backrow://r/CODE#t=TOKEN. */
@@ -178,6 +197,8 @@ export const MAX_SAVED_SESSIONS = 50;
  * main process; errors come back as rejected promises with a readable message.
  */
 export interface BackRowApi {
+  /** The room server this copy uses (see SERVER_CONFIG_URL). */
+  readonly serverOrigin: string;
   version(): Promise<string>;
   /** Adds a torrent (magnet link, or the bytes of a .torrent file) and lists its files. */
   addTorrent(source: string | Uint8Array): Promise<TorrentInfo>;

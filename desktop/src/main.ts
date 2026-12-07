@@ -3,12 +3,13 @@ import electronUpdater from "electron-updater";
 import { appendFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_ORIGIN, DEEP_LINK_SCHEME, SERVER_ORIGIN, deepLinkPath, type AppSettings } from "@backrow/shared";
+import { APP_ORIGIN, DEEP_LINK_SCHEME, deepLinkPath, type AppSettings } from "@backrow/shared";
 import { handleAppRequest } from "./app-protocol.js";
 import { Converter } from "./convert.js";
 import { HttpError } from "./errors.js";
 import { findFfmpeg } from "./ffmpeg.js";
 import { Loopback } from "./loopback.js";
+import { resolveServerOrigin } from "./server-origin.js";
 import { SessionStore } from "./sessions.js";
 import { DownloadStore } from "./store.js";
 import { EmbeddedSubtitles, OpenSubtitles } from "./subtitles.js";
@@ -18,7 +19,6 @@ const IDLE_CHECK_MS = 30_000;
 const SWEEP_MS = 60 * 60_000;
 /** Development: load the window from Vite and talk to the local room server. */
 const DEV_RENDERER_URL = process.env.BACKROW_RENDERER_URL ?? null;
-const serverOrigin = process.env.BACKROW_SERVER_ORIGIN ?? SERVER_ORIGIN;
 /** Built in from desktop/.env (see scripts/build.mjs); the environment overrides it in development. */
 declare const __OPENSUBTITLES_KEY__: string;
 const openSubtitlesKey = process.env.BACKROW_OPENSUBTITLES_KEY || __OPENSUBTITLES_KEY__ || null;
@@ -111,6 +111,11 @@ async function main(): Promise<void> {
     (h, i, start, length) => engine.readBytes(h, i, start, length),
   );
   const rendererDir = fileURLToPath(new URL("./renderer/", import.meta.url));
+  // Development: BACKROW_SERVER_ORIGIN uses a local room server.
+  const serverOrigin = process.env.BACKROW_SERVER_ORIGIN ?? (await resolveServerOrigin(dataDir, log));
+  ipcMain.on("serverOrigin", (event) => {
+    event.returnValue = isAppUrl(event.senderFrame?.url ?? "") ? serverOrigin : null;
+  });
 
   protocol.handle("app", (request) =>
     handleAppRequest(request, {
