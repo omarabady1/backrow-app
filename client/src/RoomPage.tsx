@@ -14,6 +14,7 @@ import {
 import { inviteLink, roomIdentity, saveName, savedName } from "./identity";
 import { RoomClient, type RoomSnapshot } from "./roomClient";
 import { useVideoSync } from "./useVideoSync";
+import { useSeekFeedback } from "./useSeekFeedback";
 import { useTorrentSource, type TorrentSourceState } from "./useTorrentSource";
 import { HostTools } from "./HostTools";
 import { DownloadCard } from "./DownloadCard";
@@ -167,6 +168,7 @@ function Room({
     [source, torrent],
   );
   const { autoplayBlocked, unblock } = useVideoSync(player, client, playback, media);
+  const { pendingSec, loading, seekStarted } = useSeekFeedback(player, playback, client);
 
   // This person's own sound and subtitles; none of it reaches the room.
   const [sound, setSound] = useStored<Sound>("backrow.sound", { volume: 1, muted: false }, isSound);
@@ -248,9 +250,15 @@ function Room({
   const playing = status === "playing" || status === "waiting";
   const enabled = Boolean(source) && !room.closedReason;
   const togglePlay = () => client.control(playing ? "pause" : "play", player.time);
+  // The playhead moves at once and the spinner shows until the room's copy of the seek arrives and plays.
+  const seek = (sec: number) => {
+    seekStarted(sec);
+    client.control("seek", sec);
+  };
   const skip = (by: number) => {
-    const to = player.time + by;
-    client.control("seek", Math.max(0, player.duration ? Math.min(player.duration, to) : to));
+    // Presses in a row add up from where the last one is heading.
+    const to = (pendingSec ?? player.time) + by;
+    seek(Math.max(0, player.duration ? Math.min(player.duration, to) : to));
   };
   const changeVolume = (volume: number) => {
     const v = Math.round(Math.min(1, Math.max(0, volume)) * 100) / 100;
@@ -403,7 +411,6 @@ function Room({
     );
   }
 
-  const seek = (sec: number) => client.control("seek", sec);
   const openHost = () => hostSheet.current?.showModal();
 
   return (
@@ -468,6 +475,12 @@ function Room({
               autoplayBlocked={autoplayBlocked}
               unblock={unblock}
               openHost={openHost}
+              loading={loading}
+              waitingFor={
+                status === "waiting"
+                  ? room.members.filter((m) => m.buffering && m.connected && m.id !== room.memberId).map((m) => m.name)
+                  : []
+              }
             />
             <Toast action={playback?.lastAction ?? null} version={playback?.version ?? 0} />
             {hud && <Hud key={hud.id} text={hud.text} />}
@@ -498,6 +511,7 @@ function Room({
           />
           <Controls
             player={player}
+            pendingSec={pendingSec}
             status={status}
             enabled={enabled}
             chat={room.chat}
@@ -616,6 +630,8 @@ function ScreenOverlay({
   autoplayBlocked,
   unblock,
   openHost,
+  loading,
+  waitingFor,
 }: {
   isHost: boolean;
   source: PlaybackSource | null;
@@ -623,6 +639,9 @@ function ScreenOverlay({
   autoplayBlocked: boolean;
   unblock: () => void;
   openHost: () => void;
+  loading: boolean;
+  /** Friends the room is paused for while they load. */
+  waitingFor: string[];
 }) {
   if (!source) {
     return (
@@ -673,11 +692,26 @@ function ScreenOverlay({
       </div>
     );
   }
+  // This copy is loading the picture, or the room is paused while a friend's copy loads.
+  if (loading || waitingFor.length > 0) {
+    return (
+      <div className="loading" role="status">
+        <span className="spinner" aria-hidden="true" />
+        <p>{!loading && waitingFor.length > 0 ? `Waiting for ${listNames(waitingFor)} to catch up` : <span className="sr-only">Loading</span>}</p>
+      </div>
+    );
+  }
   return null;
+}
+
+function listNames(names: string[]): string {
+  if (names.length > 2) return `${names[0]} and ${names.length - 1} others`;
+  return names.join(" and ");
 }
 
 function Controls({
   player,
+  pendingSec,
   status,
   enabled,
   chat,
@@ -697,6 +731,8 @@ function Controls({
   title,
 }: {
   player: Player;
+  /** Where a seek this person made is heading, until the player gets there. */
+  pendingSec: number | null;
   status: string;
   enabled: boolean;
   chat: ChatMessage[];
@@ -717,12 +753,14 @@ function Controls({
 }) {
   const [time, setTime] = useState({ current: 0, duration: 0 });
   const [dragging, setDragging] = useState<number | null>(null);
+  /** Where the pointer rests on the seek bar, as a share of its width. */
+  const [hover, setHover] = useState<number | null>(null);
 
   useEffect(() => {
     const video = player.video;
     if (!video) return;
     const update = () => setTime({ current: player.time, duration: player.duration });
-    const events = ["timeupdate", "durationchange", "loadedmetadata", "emptied"];
+    const events = ["timeupdate", "seeking", "durationchange", "loadedmetadata", "emptied"];
     for (const name of events) video.addEventListener(name, update);
     return () => {
       for (const name of events) video.removeEventListener(name, update);
@@ -730,16 +768,27 @@ function Controls({
   }, [player]);
 
   const playing = status === "playing" || status === "waiting";
-  const shown = dragging ?? time.current;
+  const shown = dragging ?? pendingSec ?? time.current;
   const pct = time.duration ? Math.min(100, (shown / time.duration) * 100) : 0;
-  const commit = (value: number) => {
-    onSeek(value);
+  const commit = () => {
+    if (dragging === null) return;
+    onSeek(dragging);
     setDragging(null);
   };
+  // The time under the pointer, or where a drag is, in a bubble over the seek bar.
+  const peekPct = dragging !== null ? pct : hover !== null ? hover * 100 : null;
+  const peekSec = dragging ?? (hover !== null ? Math.round(hover * time.duration) : 0);
 
   return (
     <div className="deck">
-      <div className="track">
+      <div
+        className="track"
+        onPointerMove={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          setHover(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)));
+        }}
+        onPointerLeave={() => setHover(null)}
+      >
         <div className="rail" />
         <div className="fill" style={{ width: `${pct}%` }} />
         <div className="head" style={{ left: `${pct}%` }} />
@@ -756,11 +805,16 @@ function Controls({
           value={shown}
           onChange={(e) => setDragging(Number(e.target.value))}
           // Seek once the person lets go (mouse, touch or keyboard), not on every step of a drag.
-          onPointerUp={(e) => commit(Number(e.currentTarget.value))}
-          onKeyUp={(e) => commit(Number(e.currentTarget.value))}
+          onPointerUp={commit}
+          onKeyUp={commit}
           aria-label="Seek"
           aria-valuetext={formatTime(shown)}
         />
+        {enabled && time.duration > 0 && peekPct !== null && (
+          <span className="peek num" aria-hidden="true" style={{ left: `clamp(28px, ${peekPct}%, calc(100% - 28px))` }}>
+            {formatTime(peekSec)}
+          </span>
+        )}
       </div>
       <div className="controls">
         <button
