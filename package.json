@@ -21,7 +21,8 @@
     "dev:desktop": "npm run build && npm start -w desktop",
     "deploy": "npm run build && npm run deploy -w server",
     "dist:desktop": "npm run build && npm run dist -w desktop",
-    "release:desktop": "npm run build && npm run release -w desktop"
+    "release:desktop": "npm run build && npm run release -w desktop",
+    "test:party": "node scripts/test-party.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
